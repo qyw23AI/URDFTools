@@ -43,8 +43,17 @@ export function UrdfWorkbench({ initialReport, compareEntries = [], activeCompar
   useEffect(()=>{
     if(!selected || !panels.code || !editor.current) return;
     const range=locate(xml,selected);if(!range)return;
-    editor.current.focus();editor.current.setSelectionRange(range.start,range.end);
-    editor.current.scrollTop=Math.max(0,(xml.slice(0,range.start).split('\n').length-4)*20);
+    // The code panel may have just opened or been scrolled into view by its dock.
+    // Wait until that layout settles before focusing, otherwise focus can stay on
+    // the 3D canvas and keyboard input appears to do nothing.
+    const frame=requestAnimationFrame(()=>{
+      const textarea=editor.current;
+      if(!textarea || textarea.disabled) return;
+      textarea.focus({preventScroll:true});
+      textarea.setSelectionRange(range.start,range.end);
+      textarea.scrollTop=Math.max(0,(xml.slice(0,range.start).split('\n').length-4)*20);
+    });
+    return()=>cancelAnimationFrame(frame);
   },[selected,panels.code]);
   const select=useCallback((next:NodeSelection)=>{setSelected(next);setPanels(p=>({...p,code:true}));},[]);
   const pick=useCallback((point:SurfacePoint)=>{
