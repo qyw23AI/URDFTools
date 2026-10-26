@@ -566,14 +566,14 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           setLinkDialogOpen(true); }}>创建 Link</button>
           <button type="button" onClick={() => setSelectedParts([])}>清除选中</button>
           <button type="button" onClick={() => setHiddenParts([])}>显示全部</button></div>
-        <p>单击零件多选；拖动已选零件到视口下方的简化忽略区，或点零件旁“忽略”。忽略件不会进入 URDF、网格和质量计算。已隐藏零件可先点“显示全部”。</p>
+        <p>单击零件选择，再把已选零件本体拖到视口下方的简化忽略区；也可拖动零件标签或点“忽略”。忽略件不会进入 URDF、网格和质量计算。已隐藏零件可先点“显示全部”。</p>
         <small>{draft.source_name} · {draft.source_length_unit}</small>
         <div className="cad-selection-card"><strong>已选 {selectedParts.length} 件 · 已分组 {assignedCount} · 忽略 {ignoredParts.length}</strong>
           <div className="cad-selected-parts">{selectedParts.length ? selectedParts.map(part =>
             <span key={part} className="cad-selected-part-chip" draggable
               onDragStart={event => { event.dataTransfer.setData('application/x-urdftools-cad-part', part);
                 event.dataTransfer.effectAllowed = 'move'; }}>
-              <span title="拖动到视口下方的简化忽略区">{part}</span>
+              <span title="拖动零件本体或此标签到视口下方的简化忽略区">{part}</span>
               <button type="button" aria-label={`忽略零件 ${part}`} onClick={() => ignorePart(part)}>忽略</button>
             </span>) : <span>请在模型或零件列表中选择；可拖动已选零件到视口下方</span>}</div></div>
         <div className="cad-link-list cad-structure-tree"><strong>Link → Joint → 子 Link</strong>
@@ -752,7 +752,8 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           jointOrigin={step === 'joints' && panels.joint ? selectedJoint?.origin_m : undefined}
           jointAxis={selectedJoint?.axis} parentParts={parentLink?.parts} childParts={childLink?.parts}
           axisCandidates={step === 'joints' && panels.joint && showAxisCandidates ? allAxisCandidates : []}
-          onAxisSelect={selectAxisCandidate} />
+          onAxisSelect={selectAxisCandidate} onIgnorePart={ignorePart}
+          onIgnoreDragChange={setIgnoreDropActive} />
         {!modeling && <div className={`cad-ignore-zone${ignoreDropActive ? ' is-over' : ''}`} role="region" aria-label="简化忽略区"
           onDragEnter={event => { event.preventDefault(); event.stopPropagation(); setIgnoreDropActive(true); }}
           onDragOver={event => { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; }}
@@ -761,7 +762,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
               setIgnoreDropActive(false); }}
           onDrop={dropPartIntoIgnoreZone}>
           <div className="cad-ignore-zone-heading"><strong>简化忽略区 · {ignoredParts.length} 件</strong>
-            <span>{ignoreDropActive ? '松开鼠标即可忽略' : '拖动已选零件到此处；忽略件不导出、不计质量'}</span></div>
+            <span>{ignoreDropActive ? '松开鼠标即可忽略' : '拖动已选零件本体或标签到此处；忽略件不导出、不计质量'}</span></div>
           {ignoredParts.length > 0 && <div className="cad-ignored-parts" aria-label="已忽略零件">
             {ignoredParts.map(part => <span className="cad-ignored-part-chip" key={part}><span>{part}</span>
               <button type="button" aria-label={`恢复零件 ${part}`} onClick={() => restoreIgnoredPart(part)}>恢复</button></span>)}

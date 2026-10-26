@@ -9,8 +9,9 @@ export type CadPartShape = { name: string; bounds_min_m: number[]; bounds_max_m:
 type JointPose = { parent: string; child: string; type: string; axis: number[]; origin_m: number[] };
 type LinkPose = { name: string; parts: string[] };
 const joinPoint = (point: number[]) => point.map(value => value.toFixed(6)).join(',');
-export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = false, links = [], joints = [], jointValues = {}, onSelect, onPick, onLoadError, pickingJoint, jointOrigin, jointAxis, parentParts = [], childParts = [], axisCandidates = [], onAxisSelect, selectOverlaps = false }: {
+export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = false, links = [], joints = [], jointValues = {}, onSelect, onPick, onLoadError, pickingJoint, jointOrigin, jointAxis, parentParts = [], childParts = [], axisCandidates = [], onAxisSelect, selectOverlaps = false, onIgnorePart, onIgnoreDragChange }: {
   parts: CadPartShape[]; selected: string[]; hidden?: string[]; onSelect: (name: string) => void;
+  onIgnorePart?: (name: string) => void; onIgnoreDragChange?: (active: boolean) => void;
   fallbackBoxes?: boolean;
   links?: LinkPose[]; joints?: JointPose[]; jointValues?: Record<string, number>;
   onLoadError?: (message: string) => void;
@@ -52,6 +53,10 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
   candidatesRef.current = axisCandidates;
   const selectAxisRef = useRef(onAxisSelect);
   selectAxisRef.current = onAxisSelect;
+  const ignorePartRef = useRef(onIgnorePart);
+  ignorePartRef.current = onIgnorePart;
+  const ignoreDragChangeRef = useRef(onIgnoreDragChange);
+  ignoreDragChangeRef.current = onIgnoreDragChange;
   useEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -163,14 +168,24 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
     }
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let down: { x: number; y: number; distance: number; button: number } | null = null;
+    let down: { x: number; y: number; distance: number; button: number; selectedPart: string | null } | null = null;
     let lastJointFocus = '';
     const upAxis = camera.up.clone().normalize();
     const rightAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
     const screenUpAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0 && event.button !== 2) return;
-      down = { x: event.clientX, y: event.clientY, distance: 0, button: event.button };
+      let selectedPart: string | null = null;
+      if (event.button === 0 && selectedRef.current.length) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
+        raycaster.setFromCamera(pointer, camera);
+        const selectableMeshes = meshes.filter(mesh => mesh.visible && !hiddenRef.current.includes(mesh.name));
+        const selectedHit = raycaster.intersectObjects(selectableMeshes, false)
+          .find(hit => selectedRef.current.includes(hit.object.name));
+        selectedPart = selectedHit?.object.name || null;
+      }
+      down = { x: event.clientX, y: event.clientY, distance: 0, button: event.button, selectedPart };
       if (event.isTrusted) renderer.domElement.setPointerCapture(event.pointerId);
     };
     const onMove = (event: PointerEvent) => {
@@ -187,6 +202,12 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
       down.distance += Math.hypot(dx, dy);
       down.x = event.clientX; down.y = event.clientY;
       if (!dx && !dy) return;
+      if (down.button === 0 && down.selectedPart && down.distance > 5) {
+        const dropTarget = document.elementFromPoint(event.clientX, event.clientY)?.closest('.cad-ignore-zone');
+        ignoreDragChangeRef.current?.(Boolean(dropTarget));
+        renderer.domElement.style.cursor = dropTarget ? 'copy' : 'grabbing';
+        return;
+      }
       if (down.button === 2) {
         const zoom = camera.position.distanceTo(center);
         modelRoot.position.addScaledVector(rightAxis, dx * zoom / Math.max(200, element.clientHeight));
@@ -200,7 +221,15 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
       if (!down || event.button !== down.button) return;
       const movement = down.distance + Math.hypot(event.clientX - down.x, event.clientY - down.y);
       const button = down.button;
+      const selectedPart = down.selectedPart;
       down = null;
+      if (button === 0 && selectedPart && movement > 5) {
+        const dropTarget = document.elementFromPoint(event.clientX, event.clientY)?.closest('.cad-ignore-zone');
+        if (dropTarget) ignorePartRef.current?.(selectedPart);
+        ignoreDragChangeRef.current?.(false);
+        renderer.domElement.style.cursor = '';
+        return;
+      }
       if (movement > 5 || button !== 0) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
@@ -230,7 +259,7 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
       offset.setLength(THREE.MathUtils.clamp(offset.length() * scale, radius * 1.15, radius * 8));
       camera.position.copy(center).add(offset);
     };
-    const onCancel = () => { down = null; };
+    const onCancel = () => { down = null; ignoreDragChangeRef.current?.(false); renderer.domElement.style.cursor = ''; };
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerup', onUp);
