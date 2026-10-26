@@ -430,3 +430,16 @@ button:disabled{opacity:.48;cursor:not-allowed}
 .cad-panel-dock .floating-panel.is-maximized[data-panel-placement=bottom] .cad-joint-editor{grid-template-columns:repeat(6,minmax(0,1fr))}
 .cad-panel-dock .floating-panel.is-maximized[data-panel-placement=bottom] .cad-joint-editor>.cad-point-card{grid-column:1/-1}
 @media(max-width:960px){.panel-dock{width:clamp(220px,29vw,280px)}.viewer-workspace>.panel-dock{top:calc(118px * var(--fixed-text-scale,1))}}
+
+/* Clickable world-axis camera control for the URDF viewport. */
+.view-axis-gizmo{position:absolute;z-index:5;top:16px;right:18px;width:112px;height:112px;border:1px solid #506679;border-radius:50%;background:#17232dcc;box-shadow:0 5px 18px #07111b66;backdrop-filter:blur(6px);pointer-events:none}
+.view-axis-line{position:absolute;left:56px;top:56px;height:2px;transform-origin:left center;border-radius:2px;opacity:.72}
+.view-axis-line-x{background:#ef6268}.view-axis-line-y{background:#45be88}.view-axis-line-z{background:#55a9f4}
+.view-axis-button,.view-axis-home{position:absolute;z-index:1;width:30px;height:30px;min-width:0;padding:0;border:1px solid currentColor;border-radius:50%;font-size:9px;font-weight:700;line-height:1;box-shadow:0 2px 7px #0006;pointer-events:auto;cursor:pointer;transform:translate(-50%,-50%)}
+.view-axis-button:hover,.view-axis-home:hover{filter:brightness(1.2);transform:translate(-50%,-50%) scale(1.08)}
+.axis-x-plus{background:#a93941;color:#fff;border-color:#ff7b80}.axis-x-minus{background:#273640;color:#ff888c}
+.axis-y-plus{background:#236e52;color:#e0fff1;border-color:#57d99e}.axis-y-minus{background:#273640;color:#85e4b4}
+.axis-z-plus{background:#28659b;color:#f0f8ff;border-color:#75bdff}.axis-z-minus{background:#273640;color:#87c6ff}
+.view-axis-home{left:56px;top:56px;width:30px;height:30px;background:#dce7ee;color:#17232d;border:2px solid #fff}
+.view-axis-button:focus-visible,.view-axis-home:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media(max-width:600px){.view-axis-gizmo{top:10px;right:10px;transform:scale(.9);transform-origin:top right}}

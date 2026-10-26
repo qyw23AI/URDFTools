@@ -38,6 +38,7 @@ type LinkTreeNode = {
   children: LinkTreeNode[];
 };
 type SelectedObject = { type: 'link' | 'joint'; name: string };
+type AxisView = '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z';
 type SelectionInfo = SelectedObject & { position: Vec3Tuple; dimensions: Vec3Tuple | null };
 export type CompareEntry = { id: string; report: RobotImport };
 type GravityResult = Awaited<ReturnType<NonNullable<Window['urdftools']>['viewerSettle']>>;
@@ -383,9 +384,11 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
   const pickingRef = useRef(picking); pickingRef.current = picking;
   useEffect(() => { if (picking) { setGravityEnabled(false); setIsolatedLink(null); } }, [picking]);
   const host = useRef<HTMLDivElement>(null);
+  const viewGizmoRef = useRef<HTMLDivElement>(null);
   const robotRef = useRef<URDFRobot | null>(null);
   const focusObjectRef = useRef<((selected: SelectedObject) => void) | null>(null);
   const resetViewRef = useRef<(() => void) | null>(null);
+  const viewAxisRef = useRef<((axis: AxisView) => void) | null>(null);
   const followGravityRef = useRef<((robot: URDFRobot) => void) | null>(null);
   const refreshModelAnalysisRef = useRef<((robot: URDFRobot) => void) | null>(null);
   const isolatedLinkRef = useRef<string | null>(null);
@@ -487,6 +490,7 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
     robotRef.current = null;
     focusObjectRef.current = null;
     resetViewRef.current = null;
+    viewAxisRef.current = null;
     followGravityRef.current = null;
     refreshModelAnalysisRef.current = null;
     setJoints([]);
@@ -529,6 +533,17 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(0x252b32);
       const camera = new THREE.PerspectiveCamera(50, 1, 0.001, 1000);
+      const axisVectors: Record<AxisView, THREE.Vector3> = {
+        '+X': new THREE.Vector3(1, 0, 0), '-X': new THREE.Vector3(-1, 0, 0),
+        '+Y': new THREE.Vector3(0, 1, 0), '-Y': new THREE.Vector3(0, -1, 0),
+        '+Z': new THREE.Vector3(0, 0, 1), '-Z': new THREE.Vector3(0, 0, -1)
+      };
+      const cameraRight = new THREE.Vector3();
+      const cameraUp = new THREE.Vector3();
+      const gizmoAxisDirection = new THREE.Vector3();
+      const gizmoCameraDirection = new THREE.Vector3();
+      const gizmoNodeCache: HTMLButtonElement[] = [];
+      const gizmoLineCache: HTMLElement[] = [];
       camera.up.set(0, 0, 1);
       camera.position.set(1.3, -1.5, 1.0);
       renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -740,6 +755,43 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
         controls.update();
+        const axisWidget = viewGizmoRef.current;
+        if (axisWidget) {
+          if (!gizmoNodeCache.length) gizmoNodeCache.push(...Array.from(axisWidget.querySelectorAll<HTMLButtonElement>('[data-view-axis]')));
+          if (!gizmoLineCache.length) gizmoLineCache.push(...Array.from(axisWidget.querySelectorAll<HTMLElement>('[data-axis-line]')));
+          camera.updateMatrixWorld();
+          cameraRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+          cameraUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+          gizmoCameraDirection.copy(camera.position).sub(controls.target).normalize();
+          const positionAxisElement = (element: HTMLElement, axis: AxisView) => {
+            const vector = axisVectors[axis];
+            let x = vector.dot(cameraRight);
+            let y = -vector.dot(cameraUp);
+            if (Math.hypot(x, y) < 0.12) {
+              const positive = axis.startsWith('+');
+              x = positive ? 0.72 : -0.72;
+              y = positive ? -0.72 : 0.72;
+            }
+            element.style.left = `${56 + x * 38}px`;
+            element.style.top = `${56 + y * 38}px`;
+            element.style.opacity = `${0.66 + 0.34 * Math.max(0, vector.dot(gizmoCameraDirection))}`;
+          };
+          for (const node of gizmoNodeCache) {
+            const axis = node.dataset.viewAxis as AxisView | undefined;
+            if (axis) positionAxisElement(node, axis);
+          }
+          for (const line of gizmoLineCache) {
+            const axis = line.dataset.axisLine as 'X' | 'Y' | 'Z' | undefined;
+            if (!axis) continue;
+            const vector = gizmoAxisDirection.set(axis === 'X' ? 1 : 0, axis === 'Y' ? 1 : 0, axis === 'Z' ? 1 : 0);
+            const x = vector.dot(cameraRight);
+            const y = -vector.dot(cameraUp);
+            const length = Math.hypot(x, y);
+            line.style.width = `${length * 38}px`;
+            line.style.transform = `rotate(${Math.atan2(y, x)}rad)`;
+            line.style.opacity = `${0.2 + 0.55 * Math.max(0, vector.dot(gizmoCameraDirection))}`;
+          }
+        }
         updateJointAxisMarker();
         renderer.render(scene, camera);
         raf = requestAnimationFrame(render);
@@ -780,12 +832,25 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
           box.getCenter(center);
         }
         const radius = Math.max(0.15, size.length() / 2);
+        camera.up.set(0, 0, 1);
         camera.position.copy(center).add(new THREE.Vector3(radius * 1.5, -radius * 1.5, radius * 1.2));
         camera.near = Math.max(0.001, radius / 1000);
         camera.far = Math.max(20, radius * 100);
         camera.updateProjectionMatrix();
         controls.target.copy(center);
         controls.update();
+      };
+      viewAxisRef.current = axis => {
+        if (!controls) return;
+        const direction = axisVectors[axis];
+        const target = controls.target.clone();
+        const distance = Math.max(camera.position.distanceTo(target), 0.1);
+        camera.up.set(0, Math.abs(direction.z) > 0.5 ? 1 : 0, Math.abs(direction.z) > 0.5 ? 0 : 1);
+        camera.position.copy(target).addScaledVector(direction, distance);
+        const dampingEnabled = controls.enableDamping;
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = dampingEnabled;
       };
       followGravityRef.current = currentRobot => {
         if (!controls) return;
@@ -1158,6 +1223,7 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
       if (onPointerCancel) renderer?.domElement.removeEventListener('pointercancel', onPointerCancel);
       focusObjectRef.current = null;
       resetViewRef.current = null;
+      viewAxisRef.current = null;
       followGravityRef.current = null;
       refreshModelAnalysisRef.current = null;
       placeOnGroundRef.current = null;
@@ -1535,6 +1601,18 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
     <div className="viewer-grid">
       <div className="viewer-scene-layer">
         <div ref={host} className="robot-canvas" aria-label="机器人三维场景" />
+        <div ref={viewGizmoRef} className="view-axis-gizmo" role="group" aria-label="XYZ 方向视角" data-view-axis-gizmo>
+          <span className="view-axis-line view-axis-line-x" data-axis-line="X" aria-hidden="true" />
+          <span className="view-axis-line view-axis-line-y" data-axis-line="Y" aria-hidden="true" />
+          <span className="view-axis-line view-axis-line-z" data-axis-line="Z" aria-hidden="true" />
+          <button type="button" className="view-axis-button axis-x-plus" data-view-axis="+X" aria-label="沿正 X 方向查看" title="沿 +X 方向查看" onClick={() => viewAxisRef.current?.('+X')}>+X</button>
+          <button type="button" className="view-axis-button axis-x-minus" data-view-axis="-X" aria-label="沿负 X 方向查看" title="沿 -X 方向查看" onClick={() => viewAxisRef.current?.('-X')}>−X</button>
+          <button type="button" className="view-axis-button axis-y-plus" data-view-axis="+Y" aria-label="沿正 Y 方向查看" title="沿 +Y 方向查看" onClick={() => viewAxisRef.current?.('+Y')}>+Y</button>
+          <button type="button" className="view-axis-button axis-y-minus" data-view-axis="-Y" aria-label="沿负 Y 方向查看" title="沿 -Y 方向查看" onClick={() => viewAxisRef.current?.('-Y')}>−Y</button>
+          <button type="button" className="view-axis-button axis-z-plus" data-view-axis="+Z" aria-label="沿正 Z 方向查看" title="沿 +Z 方向查看" onClick={() => viewAxisRef.current?.('+Z')}>+Z</button>
+          <button type="button" className="view-axis-button axis-z-minus" data-view-axis="-Z" aria-label="沿负 Z 方向查看" title="沿 -Z 方向查看" onClick={() => viewAxisRef.current?.('-Z')}>−Z</button>
+          <button type="button" className="view-axis-home" aria-label="恢复三维斜视角" title="恢复三维斜视角" onClick={() => { resetViewRef.current?.(); setViewResetCount(count => count + 1); }}>3D</button>
+        </div>
         <p className="hint" data-assets-status>{error ? '模型资源加载异常：请查看错误提示' : assetsLoaded ? `URDF 已加载 · ${meshFilesLoaded} 个网格实例 · ${textureCount} 个贴图表面` : '正在解析 URDF 并加载网格资源…'}</p>
         {panels.display && <FloatingPanel title="显示与姿态" initial={{ x: 14, y: 18, width: 280, height: 245 }} dockSide="left" dockOrder={1}
           onClose={() => setPanels(current => ({ ...current, display: false }))}>
