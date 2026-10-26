@@ -617,6 +617,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           fallbackBoxes={modeling}
           links={groupingApplied ? config?.links : undefined} joints={groupingApplied ? config?.joints : undefined} jointValues={jointValues}
           onSelect={step === 'links' ? togglePart : setSelectedPart}
+          selectOverlaps={step === 'links'}
           onLoadError={message => setError(message)}
           onPick={pickJointPoint} pickingJoint={step === 'joints' && groupingApplied && panels.joint}
           jointOrigin={step === 'joints' && panels.joint ? selectedJoint?.origin_m : undefined}
@@ -624,7 +625,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           axisCandidates={step === 'joints' && panels.joint && showAxisCandidates ? allAxisCandidates : []}
           onAxisSelect={selectAxisCandidate} />
         <p>{step === 'joints' ? `橙色：父 Link · 青色：子 Link · 当前关节 ${selectedJoint?.name || '无'}` :
-          '点击零件选中或取消；黑色为已选中。创建 Link 后零件自动隐藏，可随时显示全部。'}</p></div> :
+          '同一表面重叠的零件会一起选中；黑色为已选。创建 Link 后所选零件自动隐藏，可随时恢复显示。'}</p></div> :
       <div className="empty-stage"><div className="empty-stage-mark">⌖</div><h2>CAD → URDF</h2>
         <p>导入装配后，这里显示零件位置与可视化关节编辑。</p></div>}</div>
     </PanelDockProvider>

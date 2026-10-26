@@ -2,14 +2,14 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import type { JointAxisCandidate } from './cadJointInference';
+import { coincidentHitPartNames } from './cadSelection';
 
 export type CadPartShape = { name: string; bounds_min_m: number[]; bounds_max_m: number[];
   mesh_url?: string; color_rgb?: number[] | null };
 type JointPose = { parent: string; child: string; type: string; axis: number[]; origin_m: number[] };
 type LinkPose = { name: string; parts: string[] };
 const joinPoint = (point: number[]) => point.map(value => value.toFixed(6)).join(',');
-
-export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = false, links = [], joints = [], jointValues = {}, onSelect, onPick, onLoadError, pickingJoint, jointOrigin, jointAxis, parentParts = [], childParts = [], axisCandidates = [], onAxisSelect }: {
+export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = false, links = [], joints = [], jointValues = {}, onSelect, onPick, onLoadError, pickingJoint, jointOrigin, jointAxis, parentParts = [], childParts = [], axisCandidates = [], onAxisSelect, selectOverlaps = false }: {
   parts: CadPartShape[]; selected: string[]; hidden?: string[]; onSelect: (name: string) => void;
   fallbackBoxes?: boolean;
   links?: LinkPose[]; joints?: JointPose[]; jointValues?: Record<string, number>;
@@ -17,13 +17,15 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
   onPick?: (name: string, point: [number, number, number]) => void;
   pickingJoint?: boolean; jointOrigin?: number[]; jointAxis?: number[];
   parentParts?: string[]; childParts?: string[];
-  axisCandidates?: JointAxisCandidate[]; onAxisSelect?: (candidate: JointAxisCandidate) => void;
+  axisCandidates?: JointAxisCandidate[]; onAxisSelect?: (candidate: JointAxisCandidate) => void; selectOverlaps?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
+  const selectOverlapsRef = useRef(selectOverlaps);
+  selectOverlapsRef.current = selectOverlaps;
   const linksRef = useRef(links);
   linksRef.current = links;
   const jointsRef = useRef(joints);
@@ -208,9 +210,13 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
         const index = candidateVisuals.findIndex(visual => visual.hit === candidateHit.object);
         if (index >= 0) { selectAxisRef.current?.(shownCandidates[index]); return; }
       }
-      const hit = raycaster.intersectObjects(meshes.filter(mesh => mesh.visible), false)[0];
-      if (hit) {
-        selectRef.current(hit.object.name);
+      const selectableMeshes = meshes.filter(mesh => mesh.visible && !hiddenRef.current.includes(mesh.name));
+      const hits = raycaster.intersectObjects(selectableMeshes, false);
+      const hit = hits[0];
+      if (hit && !hiddenRef.current.includes(hit.object.name)) {
+        const partNames = selectOverlapsRef.current && !pickingRef.current ?
+          coincidentHitPartNames(hits, Math.max(1e-6, radius * 1e-5)) : [hit.object.name];
+        for (const name of partNames) selectRef.current(name);
         if (pickingRef.current) {
           const originalPoint = meshRoot.worldToLocal(hit.point.clone());
           pickRef.current?.(hit.object.name, [originalPoint.x, originalPoint.y, originalPoint.z]);
@@ -263,7 +269,14 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
           .multiply(mesh.userData.baseMatrix);
         const material = mesh.material as THREE.MeshStandardMaterial;
         mesh.visible = !hiddenRef.current.includes(mesh.name);
-        if (selectedRef.current.includes(mesh.name)) material.color.setHex(0x101010);
+        const isSelected = selectedRef.current.includes(mesh.name);
+        // Lift selected coincident surfaces slightly in depth so the black selection
+        // remains visible even when another imported solid occupies the same face.
+        mesh.renderOrder = isSelected ? 1 : 0;
+        material.polygonOffset = isSelected;
+        material.polygonOffsetFactor = isSelected ? -1 : 0;
+        material.polygonOffsetUnits = isSelected ? -1 : 0;
+        if (isSelected) material.color.setHex(0x050505);
         else if (childRef.current.includes(mesh.name)) material.color.setHex(0x368d82);
         else if (parentRef.current.includes(mesh.name)) material.color.setHex(0xa87b3f);
         else material.color.copy(mesh.userData.baseColor);
