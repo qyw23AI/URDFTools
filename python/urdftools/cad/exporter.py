@@ -90,9 +90,11 @@ def build_package_files(step: str | Path, config: Mapping[str, Any], densities_k
     if not isinstance(densities_kg_m3, Mapping):
         raise ExportError('Explicit density is required for every CAD part')
     names = {part['name'] for part in draft['parts']}
-    if set(densities_kg_m3) != names:
-        raise ExportError('Explicit density assignment must cover every CAD part exactly')
-    densities = {name: _number(densities_kg_m3[name], f'{name} density kg/m^3') for name in sorted(names)}
+    ignored = set(config.get('ignored_parts', []))
+    included_names = names - ignored
+    if set(densities_kg_m3) != included_names:
+        raise ExportError('Explicit density assignment must cover every non-ignored CAD part exactly')
+    densities = {name: _number(densities_kg_m3[name], f'{name} density kg/m^3') for name in sorted(included_names)}
     for joint in config['joints']:
         if joint['type'] != 'fixed':
             _number(joint.get('effort'), f'{joint["name"]} effort')
@@ -188,6 +190,7 @@ ament_package()
     metadata = {'schema_version': 1, 'source_sha256': draft['source_sha256'],
         'source_filename': draft['source_name'], 'configuration_sha256': hashlib.sha256(json.dumps(config, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest(),
         'source_length_unit': draft['source_length_unit'], 'units': 'SI',
+        'ignored_parts': sorted(ignored),
         'status': 'exported_pending_independent_validation',
         'license_status': 'user_must_supply_model_license_before_distribution',
         'collision_geometry': 'axis-aligned bounding-box proxies; not CAD-exact',
@@ -257,7 +260,7 @@ def write_visual_preview(step: str | Path, draft: Mapping[str, Any],
     target.parent.mkdir(parents=True, exist_ok=True)
     origins = _link_origins(config)
     source_parts = {part.name: part for part in load_step(str(step))}
-    required = {name for link in config['links'] for name in link['parts']}
+    required = {name for link in config['links'] for name in link['parts']} | set(config.get('ignored_parts', []))
     if set(source_parts) != required:
         raise ExportError('CAD parts changed while building visual preview')
     root = ET.fromstring(preview_urdf(draft, config))

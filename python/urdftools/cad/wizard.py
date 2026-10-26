@@ -90,7 +90,7 @@ def default_configuration(draft: Mapping[str, Any]) -> dict[str, Any]:
                        'limits': None, 'confirmed': False,
                        'candidate_evidence': hint['evidence'] if hint else 'none'})
     return {'schema_version': 1, 'source_sha256': draft['source_sha256'],
-            'root': root, 'links': links, 'joints': joints}
+            'root': root, 'links': links, 'joints': joints, 'ignored_parts': []}
 
 
 def validate_configuration(draft: Mapping[str, Any], config: Mapping[str, Any], *, require_confirmed: bool = False) -> dict[str, Any]:
@@ -114,8 +114,14 @@ def validate_configuration(draft: Mapping[str, Any], config: Mapping[str, Any], 
         if not isinstance(group, list) or not group:
             raise WizardError('Every link must contain at least one CAD part')
         covered.extend(group)
+    ignored = config.get('ignored_parts', [])
+    if not isinstance(ignored, list) or any(not isinstance(name, str) for name in ignored):
+        raise WizardError('Ignored CAD parts must be a list of part names')
+    if len(ignored) != len(set(ignored)):
+        raise WizardError('Ignored CAD parts must be unique')
+    covered.extend(ignored)
     if len(covered) != len(set(covered)) or set(covered) != source_parts:
-        raise WizardError('Every CAD part must appear in exactly one link')
+        raise WizardError('Every CAD part must appear in exactly one link or the ignored-parts list')
     root = config.get('root')
     if root not in names:
         raise WizardError('Root link is missing')

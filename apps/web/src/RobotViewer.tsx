@@ -555,6 +555,13 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
       element.appendChild(renderer.domElement);
       controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
+      const recreateOrbitControls = (target: THREE.Vector3) => {
+        controls?.dispose();
+        controls = new OrbitControls(camera, renderer!.domElement);
+        controls.enableDamping = true;
+        controls.target.copy(target);
+        controls.update();
+      };
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2();
       const jointLimits = new Map<string, JointSetting>();
@@ -837,20 +844,25 @@ export function RobotViewer({ report, compareReports = [], textureEnabled = {}, 
         camera.near = Math.max(0.001, radius / 1000);
         camera.far = Math.max(20, radius * 100);
         camera.updateProjectionMatrix();
-        controls.target.copy(center);
-        controls.update();
+        recreateOrbitControls(center);
+        viewGizmoRef.current?.removeAttribute('data-current-view-axis');
       };
       viewAxisRef.current = axis => {
         if (!controls) return;
         const direction = axisVectors[axis];
         const target = controls.target.clone();
         const distance = Math.max(camera.position.distanceTo(target), 0.1);
-        camera.up.set(0, Math.abs(direction.z) > 0.5 ? 1 : 0, Math.abs(direction.z) > 0.5 ? 0 : 1);
+        const up = Math.abs(direction.z) > 0.5
+          ? new THREE.Vector3(0, 1, 0)
+          : new THREE.Vector3(0, 0, 1);
+        camera.up.copy(up);
         camera.position.copy(target).addScaledVector(direction, distance);
-        const dampingEnabled = controls.enableDamping;
-        controls.enableDamping = false;
-        controls.update();
-        controls.enableDamping = dampingEnabled;
+        camera.lookAt(target);
+        // OrbitControls caches the camera-up conversion quaternion at creation.
+        // Recreate it after changing camera.up so axis views don't snap back to
+        // the previous orientation on the next animation frame.
+        recreateOrbitControls(target);
+        viewGizmoRef.current?.setAttribute('data-current-view-axis', axis);
       };
       followGravityRef.current = currentRobot => {
         if (!controls) return;

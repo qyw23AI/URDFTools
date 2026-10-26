@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { RobotViewer, type RobotImport } from './RobotViewer';
 import { CadPartCanvas } from './CadPartCanvas';
 import { FloatingPanel, PanelDockProvider } from './FloatingPanel';
 import { findJointCandidates, inferJoint, type JointAxisCandidate } from './cadJointInference';
+import { partOwners, reassignLinkParts } from './cadLinkReassignment';
 
 type Part = { name: string; center_m: number[]; bounds_min_m: number[]; bounds_max_m: number[];
   axis_hints: {axis: number[]; point_m: number[]; radius_m: number; evidence: string}[] };
@@ -11,7 +12,8 @@ type Joint = { name: string; parent: string; child: string; type: 'fixed' | 'rev
   axis: number[]; origin_m: number[]; limits: number[] | null; confirmed: boolean; candidate_evidence: string;
   effort?: number | null; velocity?: number | null };
 export type Configuration = { schema_version: number; source_sha256: string; root: string;
-  links: {name: string; parts: string[]}[]; joints: Joint[]; densities_kg_m3?: Record<string, string> };
+  links: {name: string; parts: string[]}[]; joints: Joint[]; ignored_parts?: string[];
+  densities_kg_m3?: Record<string, string> };
 export type Discovery = { draft: Draft; configuration: Configuration;
   meshParts?: {name: string; url: string; color: number[] | null}[];
   exchangeReport?: { source?: string; losses: string[]; unit_handling?: string; objects?: {name: string; volume_mm3: number}[] } | null };
@@ -26,6 +28,17 @@ function parseVector(raw: string): number[] | null {
   return values.length === 3 && values.every(Number.isFinite) ? values : null;
 }
 function join(values: number[]): string { return values.map(value => Number(value.toPrecision(8))).join(' '); }
+const EMPTY_IGNORED_PARTS: string[] = [];
+function partsResolved(draft: Draft | null, owners: Record<string, string>, ignoredParts: string[]): boolean {
+  if (!draft) return false;
+  const valid = new Set(draft.parts.map(part => part.name));
+  const ignored = new Set(ignoredParts);
+  const assigned = Object.keys(owners);
+  if (ignored.size !== ignoredParts.length || ignoredParts.some(part => !valid.has(part)) ||
+      assigned.some(part => !valid.has(part) || ignored.has(part))) return false;
+  const covered = new Set([...assigned, ...ignoredParts]);
+  return covered.size === valid.size && [...valid].every(part => covered.has(part));
+}
 
 export function CadWizard({ initialDiscovery, modeling = false, onConfigurationChange }: {
   initialDiscovery?: Discovery; modeling?: boolean; onConfigurationChange?: (config: Configuration | null) => void
@@ -54,6 +67,8 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const [axisPickPoints, setAxisPickPoints] = useState<number[][] | null>(null);
   const [showAxisCandidates, setShowAxisCandidates] = useState(false);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [reassignmentTarget, setReassignmentTarget] = useState<string | null>(null);
+  const [removeFromOtherLinks, setRemoveFromOtherLinks] = useState(false);
   const [renaming, setRenaming] = useState<{kind: 'link' | 'joint'; name: string} | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [densities, setDensities] = useState<Record<string, string>>({});
@@ -62,13 +77,16 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const [busy, setBusy] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [draggingCad, setDraggingCad] = useState(false);
+  const [ignoreDropActive, setIgnoreDropActive] = useState(false);
   const [draftHydrated, setDraftHydrated] = useState(Boolean(initialDiscovery || modeling));
   const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [draftSavedAt, setDraftSavedAt] = useState('');
-  const canvasParts = useMemo(() => draft?.parts.map(part => {
+  const ignoredParts = config?.ignored_parts ?? EMPTY_IGNORED_PARTS;
+  const ignoredPartSet = useMemo(() => new Set(ignoredParts), [ignoredParts]);
+  const canvasParts = useMemo(() => draft?.parts.filter(part => !ignoredPartSet.has(part.name)).map(part => {
     const mesh = meshParts?.find(item => item.name === part.name);
     return {...part, mesh_url: mesh?.url, color_rgb: mesh?.color};
-  }) || [], [draft, meshParts]);
+  }) || [], [draft, meshParts, ignoredPartSet]);
   useEffect(() => { onConfigurationChange?.(config); }, [config, onConfigurationChange]);
 
   useEffect(() => {
@@ -82,9 +100,12 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
       if (ui?.schema_version === 1 && ui.source_sha256 === saved.discovery.draft.source_sha256) {
         const validParts = new Set(saved.discovery.draft.parts.map(part => part.name));
         const validLinks = new Set(ui.config.links.map(link => link.name));
+        const ignoredParts = ui.config.ignored_parts || [];
         if (ui.config.links.every(link => link.parts.every(part => validParts.has(part))) &&
+            ignoredParts.every(part => validParts.has(part)) && new Set(ignoredParts).size === ignoredParts.length &&
+            !ui.config.links.some(link => link.parts.some(part => ignoredParts.includes(part))) &&
             ui.config.joints.every(joint => validLinks.has(joint.parent) && validLinks.has(joint.child))) {
-          setConfig(ui.config); setGroupNames(ui.groupNames); setParentNames(ui.parentNames);
+          setConfig({...ui.config, ignored_parts: ignoredParts}); setGroupNames(ui.groupNames); setParentNames(ui.parentNames);
           setSelectedParts(ui.selectedParts.filter(part => validParts.has(part)));
           setHiddenParts(ui.hiddenParts.filter(part => validParts.has(part)));
           setNewLinkName(ui.newLinkName); setNewLinkParent(ui.newLinkParent);
@@ -118,12 +139,72 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     setDraft(result.draft); setMeshParts(result.meshParts); setConfig(result.configuration); setExchangeReport(result.exchangeReport); setPreview(null); setDensities({}); setExportReport(null);
     setSelectedPart(null); setStep('links'); setActiveJointIndex(0);
     setSelectedParts([]); setHiddenParts([]); setNewLinkName('base_link'); setNewLinkParent('base_link'); setParentNames({}); setGroupNames({});
+    setIgnoreDropActive(false);
     setPanels({link: true, joint: false, motion: true}); setJointValues({}); setGroupingApplied(false);
-    setLinkDialogOpen(false); setShowAxisCandidates(false); setRenaming(null);
+    setLinkDialogOpen(false); setReassignmentTarget(null); setRemoveFromOtherLinks(false);
+    setShowAxisCandidates(false); setRenaming(null);
   }
   function togglePart(name: string) {
+    if (ignoredPartSet.has(name)) return;
     setSelectedPart(name);
     setSelectedParts(previous => previous.includes(name) ? previous.filter(item => item !== name) : [...previous, name]);
+  }
+  function ignorePart(name: string) {
+    if (!draft?.parts.some(part => part.name === name) || ignoredPartSet.has(name) || !config) return;
+    const owner = groupNames[name];
+    const ownerLink = owner ? config.links.find(link => link.name === owner) : undefined;
+    if (owner && !ownerLink) { setError(`${name} 的 Link 归属与配置不一致，请先恢复或重新分组`); return; }
+    if (ownerLink && ownerLink.parts.length === 1) {
+      setError(`${name} 是 ${owner} 的唯一零件。请先把 Link 中其它零件移入，才能忽略它。`); return;
+    }
+    setConfig(previous => {
+      if (!previous) return previous;
+      const ignored = [...new Set([...(previous.ignored_parts || []), name])];
+      if (!groupingApplied) return {...previous, root: 'base_link', links: [], joints: [], ignored_parts: ignored};
+      return {...previous, ignored_parts: ignored,
+        links: previous.links.map(link => link.name === owner ?
+          {...link, parts: link.parts.filter(part => part !== name)} : link),
+        joints: previous.joints.map(joint => owner && (joint.parent === owner || joint.child === owner) ?
+          {...joint, confirmed: false} : joint)};
+    });
+    if (owner) setGroupNames(previous => Object.fromEntries(Object.entries(previous).filter(([part]) => part !== name)));
+    setHiddenParts(previous => previous.filter(part => part !== name));
+    setSelectedParts(previous => previous.filter(part => part !== name));
+    setSelectedPart(previous => previous === name ? null : previous);
+    setDensities(previous => Object.fromEntries(Object.entries(previous).filter(([part]) => part !== name)));
+    setPreview(null); setExportReport(null); setJointValues({});
+    setError(`${name} 已加入简化忽略区；不会导出它的网格、碰撞体、质量或惯量。`);
+  }
+  function restoreIgnoredPart(name: string) {
+    setConfig(previous => previous && ({...previous,
+      ignored_parts: (previous.ignored_parts || []).filter(part => part !== name)}));
+    setHiddenParts(previous => previous.filter(part => part !== name));
+    setPreview(null); setExportReport(null); setJointValues({});
+    setError(`${name} 已恢复为未分组零件，请将它加入某个 Link 后再导出。`);
+  }
+  function dropPartIntoIgnoreZone(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault(); event.stopPropagation(); setIgnoreDropActive(false);
+    const part = event.dataTransfer.getData('application/x-urdftools-cad-part');
+    if (part) ignorePart(part);
+    else setError('请从 Link 工作台拖动一个已选零件到这里。');
+  }
+  function confirmReassignment() {
+    if (!config || !reassignmentTarget) return;
+    try {
+      const updated = reassignLinkParts(config, reassignmentTarget, selectedParts, removeFromOtherLinks);
+      const targetLink = config.links.find(link => link.name === reassignmentTarget);
+      const targetParts = new Set(targetLink?.parts || []);
+      const targetWasHidden = Boolean(targetLink?.parts.length && targetLink.parts.every(part => hiddenParts.includes(part)));
+      setConfig(updated);
+      setGroupNames(partOwners(updated));
+      setHiddenParts(previous => [...new Set([
+        ...previous.filter(part => !targetParts.has(part) && !selectedParts.includes(part)),
+        ...(targetWasHidden ? selectedParts : [])
+      ])]);
+      setPreview(null); setExportReport(null); setJointValues({});
+      setSelectedParts([]); setSelectedPart(null); setReassignmentTarget(null); setRemoveFromOtherLinks(false);
+      setError(`已用所选零件替换 ${reassignmentTarget} 的构成；受影响的 Joint 请重新确认`);
+    } catch (cause) { setError(String(cause instanceof Error ? cause.message : cause)); }
   }
   function createLink() {
     const name = newLinkName.trim();
@@ -183,7 +264,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     setConfig(previous => previous && ({...previous, joints: previous.joints.map((joint, i) => i === index ? {...joint, ...patch, confirmed: patch.confirmed ?? false} : joint)}));
   }
   useEffect(() => {
-    if (!draft || !config || Object.keys(groupNames).length !== draft.parts.length || !groupingApplied) return;
+    if (!draft || !config || !partsResolved(draft, groupNames, config.ignored_parts || []) || !groupingApplied) return;
     if (config.joints.some(joint => !joint.confirmed)) { setPreview(null); return; }
     let cancelled = false;
     const handle = window.setTimeout(async () => {
@@ -208,7 +289,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
       const loaded = await window.urdftools.loadCadConfig();
       if (!loaded) return;
       if (loaded.source_sha256 !== draft?.source_sha256) throw new Error('配置来源与当前 STEP 不匹配');
-      setConfig(loaded); setPreview(null); setDensities(loaded.densities_kg_m3 || {}); setExportReport(null);
+      setConfig({...loaded, ignored_parts: loaded.ignored_parts || []}); setPreview(null); setDensities(loaded.densities_kg_m3 || {}); setExportReport(null);
       setGroupingApplied(true); setJointValues({});
       setSelectedPart(null);
       setGroupNames(Object.fromEntries(loaded.links.flatMap(link => link.parts.map(part => [part, link.name]))));
@@ -219,12 +300,14 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   async function exportPackage() {
     if (!config || !draft || !window.urdftools) return;
     try {
-      if (Object.keys(groupNames).length !== draft.parts.length) throw new Error('请先为全部零件创建 Link');
+      if (!partsResolved(draft, groupNames, config.ignored_parts || [])) throw new Error('请为每个零件创建 Link，或将它拖入简化忽略区');
       if (config.joints.some(joint => !joint.confirmed)) throw new Error('请先人工确认所有关节');
       for (const joint of config.joints) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(joint.name))
         throw new Error(`${joint.child} 的 Joint 名称无效`);
       const assigned: Record<string, number> = {};
+      const ignored = new Set(config.ignored_parts || []);
       for (const part of draft.parts) {
+        if (ignored.has(part.name)) continue;
         const raw = densities[part.name];
         if (!raw?.trim()) throw new Error(`${part.name} 缺少明确的材料密度`);
         const value = Number(raw);
@@ -315,8 +398,20 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const confirmedCount = config?.joints.filter(joint => joint.confirmed).length || 0;
   const allConfirmed = !!config && confirmedCount === config.joints.length;
   const assignedLinks = [...new Set(Object.values(groupNames))];
+  const reassignmentOwners = config ? partOwners(config) : {};
+  const reassignmentTargetLink = config?.links.find(link => link.name === reassignmentTarget);
+  const reassignmentParts = selectedParts;
+  const reassignmentFromOtherLinks = reassignmentParts.filter(part => reassignmentOwners[part] &&
+    reassignmentOwners[part] !== reassignmentTarget);
+  const reassignmentReleasedParts = reassignmentTargetLink?.parts.filter(part => !reassignmentParts.includes(part)) || [];
+  const reassignmentUnchanged = Boolean(reassignmentTargetLink && reassignmentTargetLink.parts.length === reassignmentParts.length &&
+    reassignmentTargetLink.parts.every(part => reassignmentParts.includes(part)) &&
+    reassignmentParts.every(part => reassignmentOwners[part] === reassignmentTarget));
+  const reassignmentEmpties = config?.links.filter(link => link.name !== reassignmentTarget && link.parts.length > 0 &&
+    link.parts.every(part => selectedParts.includes(part))) || [];
   const assignedCount = Object.keys(groupNames).length;
-  const allPartsAssigned = !!draft && assignedCount === draft.parts.length;
+  const unassignedParts = draft?.parts.filter(part => !groupNames[part.name] && !ignoredPartSet.has(part.name)) || [];
+  const allPartsAssigned = partsResolved(draft, groupNames, ignoredParts);
   const assembling = step === 'links' || step === 'joints';
   function toggleLinkVisibility(name: string) {
     const parts = config?.links.find(link => link.name === name)?.parts || [];
@@ -347,8 +442,13 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         {renaming?.kind === 'link' && renaming.name === name ?
           <input aria-label={`重命名 Link ${name}`} autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)}
             onBlur={renameItem} onKeyDown={event => { if (event.key === 'Enter') renameItem(); if (event.key === 'Escape') setRenaming(null); }} /> :
-          <button type="button" className="cad-tree-label" onDoubleClick={() => renameField('link', name)} title="双击重命名 Link">
+          <button type="button" className="cad-tree-label" onClick={() => {
+            if (!selectedParts.length) { setError('请先选择零件，再点击目标 Link 名称'); return; }
+            setError(''); setRemoveFromOtherLinks(false); setReassignmentTarget(name);
+          }} onDoubleClick={() => renameField('link', name)} title="选中零件后点击加入此 Link；双击重命名">
             ▣ {name} <small>{link.parts.length} 件</small></button>}
+        <button type="button" aria-label={`重命名 Link ${name}`} title="重命名 Link" disabled={name === 'base_link'}
+          onClick={() => renameField('link', name)}>✎</button>
         <button type="button" aria-label={`${hidden ? '显示' : '隐藏'} Link ${name}`} title={hidden ? '显示' : '隐藏'} onClick={() => toggleLinkVisibility(name)}>{hidden ? '◌' : '◉'}</button>
         <button type="button" aria-label={`移除 Link ${name}`} title="移除 Link" disabled={children.length > 0} onClick={() => removeLink(name)}>×</button>
       </div>
@@ -372,12 +472,13 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     </div>;
   }
   return <section aria-label="CAD 转 URDF 工作区" className={`cad-wizard cad-conversion-workflow cad-full-workspace${draggingCad ? ' cad-dragging' : ''}`}
-    onDragEnter={event => { event.preventDefault(); setDraggingCad(true); }}
-    onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
-    onDragLeave={event => { const rect = event.currentTarget.getBoundingClientRect();
+    onDragEnter={event => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); setDraggingCad(true); } }}
+    onDragOver={event => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
+    onDragLeave={event => { if (!Array.from(event.dataTransfer.types).includes('Files')) return; const rect = event.currentTarget.getBoundingClientRect();
       if (event.clientX <= rect.left || event.clientX >= rect.right || event.clientY <= rect.top || event.clientY >= rect.bottom)
         setDraggingCad(false); }}
-    onDrop={event => { event.preventDefault(); setDraggingCad(false); const file = event.dataTransfer.files[0];
+    onDrop={event => { if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+      event.preventDefault(); setDraggingCad(false); const file = event.dataTransfer.files[0];
       if (file) void importDropped(file); }}>
     <PanelDockProvider className="cad-panel-dock">
     {draggingCad && <div className="cad-drop-overlay">松开鼠标，导入 CAD 文件</div>}
@@ -395,7 +496,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           setPanels(previous => ({...previous, motion: !previous.motion})); setStep('joints');
         }}>关节试转</button>
       </div>}
-      <small>{draft ? `${draft.parts.length} 个零件 · ${groupingApplied ? `${confirmedCount}/${config?.joints.length || 0} 个关节已确认` : '等待 Link 分组'} · ${draftSaveState === 'saving' ? '正在暂存' : draftSaveState === 'saved' ? '已自动暂存' : draftSaveState === 'error' ? '暂存失败' : '等待暂存'}` : '从本地 CAD 文件开始'}</small>
+      <small>{draft ? `${draft.parts.length} 个零件 · 已忽略 ${ignoredParts.length} · ${groupingApplied ? `${confirmedCount}/${config?.joints.length || 0} 个关节已确认` : '等待 Link 分组'} · ${draftSaveState === 'saving' ? '正在暂存' : draftSaveState === 'saved' ? '已自动暂存' : draftSaveState === 'error' ? '暂存失败' : '等待暂存'}` : '从本地 CAD 文件开始'}</small>
     </nav>
     {linkDialogOpen && <div className="cad-dialog-backdrop" onPointerDown={event => event.stopPropagation()}>
       <section className="cad-create-dialog" role="dialog" aria-modal="true" aria-label="创建 Link"
@@ -412,6 +513,28 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         {error && <p role="alert">{error}</p>}
         <footer><button type="button" onClick={() => setLinkDialogOpen(false)}>取消</button>
           <button type="button" className="cad-primary" onClick={createLink}>确认创建</button></footer>
+      </section>
+    </div>}
+    {reassignmentTarget && <div className="cad-dialog-backdrop" onPointerDown={event => event.stopPropagation()}>
+      <section className="cad-create-dialog cad-reassign-dialog" role="dialog" aria-modal="true" aria-label={`修改 Link ${reassignmentTarget}`}
+        onKeyDown={event => { if (event.key === 'Escape') setReassignmentTarget(null); }}>
+        <header><div><h2>修改 Link · {reassignmentTarget}</h2><p>当前选中的零件将成为这个 Link 的全部构成。</p></div>
+          <button type="button" onClick={() => setReassignmentTarget(null)}>关闭</button></header>
+        <div className="cad-reassign-parts"><strong>修改后的 Link 构成 · {reassignmentParts.length} 件</strong>
+          {reassignmentParts.length ? <ul>{reassignmentParts.map(part => <li key={part}>{part}
+            <small>{reassignmentOwners[part] ? `来自 ${reassignmentOwners[part]}` : '未分组'}</small></li>)}</ul> :
+            <p>请选择零件后再修改。</p>}</div>
+        {reassignmentReleasedParts.length > 0 && <p>原有 {reassignmentReleasedParts.length} 个未选零件将从此 Link 移出，变为未分组。</p>}
+        {reassignmentFromOtherLinks.length > 0 && <label className="cad-transfer-confirm">
+          <input type="checkbox" aria-label="确认从其它 Link 移出零件" checked={removeFromOtherLinks}
+            onChange={event => setRemoveFromOtherLinks(event.target.checked)} />
+          <span>确认将 {reassignmentFromOtherLinks.length} 个零件从原 Link 移出，并用于替换 {reassignmentTarget} 的构成</span></label>}
+        {reassignmentEmpties.length > 0 && <p role="alert">{reassignmentEmpties.map(link => link.name).join('、')} 将没有零件。请为原 Link 至少保留一个零件后再修改。</p>}
+        {error && <p role="alert">{error}</p>}
+        <footer><button type="button" onClick={() => setReassignmentTarget(null)}>取消</button>
+          <button type="button" className="cad-primary" disabled={!reassignmentParts.length || reassignmentUnchanged ||
+            reassignmentEmpties.length > 0 || (reassignmentFromOtherLinks.length > 0 && !removeFromOtherLinks)}
+            onClick={confirmReassignment}>确认修改</button></footer>
       </section>
     </div>}
     <div className={`cad-controls${assembling ? ' cad-floating-controls' : ''}`}>
@@ -443,15 +566,21 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           setLinkDialogOpen(true); }}>创建 Link</button>
           <button type="button" onClick={() => setSelectedParts([])}>清除选中</button>
           <button type="button" onClick={() => setHiddenParts([])}>显示全部</button></div>
-        <p>单击零件多选，左键拖动旋转，右键拖动平移。双击树中名称可重命名；点眼睛隐藏或显示 Link。</p>
+        <p>单击零件多选；拖动已选零件到视口下方的简化忽略区，或点零件旁“忽略”。忽略件不会进入 URDF、网格和质量计算。已隐藏零件可先点“显示全部”。</p>
         <small>{draft.source_name} · {draft.source_length_unit}</small>
-        <div className="cad-selection-card"><strong>已选 {selectedParts.length} 件 · 已分组 {assignedCount}/{draft.parts.length}</strong>
-          <span>{selectedParts.length ? selectedParts.join('、') : '请在三维模型或下方列表中选择零件'}</span></div>
+        <div className="cad-selection-card"><strong>已选 {selectedParts.length} 件 · 已分组 {assignedCount} · 忽略 {ignoredParts.length}</strong>
+          <div className="cad-selected-parts">{selectedParts.length ? selectedParts.map(part =>
+            <span key={part} className="cad-selected-part-chip" draggable
+              onDragStart={event => { event.dataTransfer.setData('application/x-urdftools-cad-part', part);
+                event.dataTransfer.effectAllowed = 'move'; }}>
+              <span title="拖动到视口下方的简化忽略区">{part}</span>
+              <button type="button" aria-label={`忽略零件 ${part}`} onClick={() => ignorePart(part)}>忽略</button>
+            </span>) : <span>请在模型或零件列表中选择；可拖动已选零件到视口下方</span>}</div></div>
         <div className="cad-link-list cad-structure-tree"><strong>Link → Joint → 子 Link</strong>
           {assignedLinks.includes('base_link') ? renderLinkTree('base_link') : <p>先选择基座零件，再创建 base_link。</p>}
         </div>
-        <details className="cad-unassigned-list"><summary>未分组零件（{draft.parts.length - assignedCount}）</summary>
-          <div>{draft.parts.filter(part => !groupNames[part.name]).map(part =>
+        <details className="cad-unassigned-list"><summary>未分组零件（{unassignedParts.length}）</summary>
+          <div>{unassignedParts.map(part =>
             <button key={part.name} type="button" aria-label={`选择零件 ${part.name}`}
               aria-pressed={selectedParts.includes(part.name)} onClick={() => togglePart(part.name)}>{part.name}</button>)}</div>
         </details>
@@ -577,11 +706,11 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         <small className="cad-eyebrow">步骤 4 · 物理属性与导出</small><h2>验证并导出 URDF</h2>
         <p>质量、质心和惯量由原始 CAD 实体与材料密度计算。请按实际材料填写密度；未知值不自动猜测。</p>
         <div className="cad-progress-line"><span>关节确认</span><strong>{confirmedCount}/{config.joints.length}</strong></div>
-        {!allPartsAssigned && <p role="status">请先完成全部零件的 Link 分组。</p>}
+        {!allPartsAssigned && <p role="status">请先为每个零件创建 Link，或将不需要的零件拖入视口下方的简化忽略区。</p>}
         {allPartsAssigned && !allConfirmed && <button onClick={() => { setStep('links'); setPanels(previous => ({...previous, link: true})); }}>返回 Link 树选择待确认 Joint</button>}
         {config.joints.some(joint => joint.type !== 'fixed' && (!joint.effort || !joint.velocity)) &&
           <p role="status">活动关节还需确认最大力/力矩与最大速度。预览值不能代替真实驱动参数。</p>}
-        <div className="cad-density-list">{draft.parts.map(part => <label key={part.name}>
+        <div className="cad-density-list">{draft.parts.filter(part => !ignoredPartSet.has(part.name)).map(part => <label key={part.name}>
           <span>{part.name}</span><span>密度 kg/m³</span>
           <input type="number" min="0" step="any" aria-label={`${part.name} density`}
             value={densities[part.name] || ''} onChange={event => setDensities(previous => ({...previous, [part.name]: event.target.value}))} />
@@ -624,6 +753,20 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           jointAxis={selectedJoint?.axis} parentParts={parentLink?.parts} childParts={childLink?.parts}
           axisCandidates={step === 'joints' && panels.joint && showAxisCandidates ? allAxisCandidates : []}
           onAxisSelect={selectAxisCandidate} />
+        {!modeling && <div className={`cad-ignore-zone${ignoreDropActive ? ' is-over' : ''}`} role="region" aria-label="简化忽略区"
+          onDragEnter={event => { event.preventDefault(); event.stopPropagation(); setIgnoreDropActive(true); }}
+          onDragOver={event => { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; }}
+          onDragLeave={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect();
+            if (event.clientX <= rect.left || event.clientX >= rect.right || event.clientY <= rect.top || event.clientY >= rect.bottom)
+              setIgnoreDropActive(false); }}
+          onDrop={dropPartIntoIgnoreZone}>
+          <div className="cad-ignore-zone-heading"><strong>简化忽略区 · {ignoredParts.length} 件</strong>
+            <span>{ignoreDropActive ? '松开鼠标即可忽略' : '拖动已选零件到此处；忽略件不导出、不计质量'}</span></div>
+          {ignoredParts.length > 0 && <div className="cad-ignored-parts" aria-label="已忽略零件">
+            {ignoredParts.map(part => <span className="cad-ignored-part-chip" key={part}><span>{part}</span>
+              <button type="button" aria-label={`恢复零件 ${part}`} onClick={() => restoreIgnoredPart(part)}>恢复</button></span>)}
+          </div>}
+        </div>}
         <p>{step === 'joints' ? `橙色：父 Link · 青色：子 Link · 当前关节 ${selectedJoint?.name || '无'}` :
           '同一表面重叠的零件会一起选中；黑色为已选。创建 Link 后所选零件自动隐藏，可随时恢复显示。'}</p></div> :
       <div className="empty-stage"><div className="empty-stage-mark">⌖</div><h2>CAD → URDF</h2>

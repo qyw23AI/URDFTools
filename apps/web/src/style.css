@@ -361,14 +361,24 @@ button:disabled{opacity:.48;cursor:not-allowed}
 .cad-motion-row{display:grid;gap:5px;padding:9px 0;border-bottom:1px solid #40586b;font-size:12px}
 .cad-motion-row input{width:100%}.cad-motion-row output{color:#9dd1e7;font-variant-numeric:tabular-nums}
 .cad-full-workspace .cad-part-stage{height:100%;min-height:0;border-radius:0}
+.cad-full-workspace .cad-part-stage{position:relative}
 .cad-full-workspace .cad-part-stage header{min-height:40px;padding:7px 14px}
 .cad-full-workspace .cad-part-canvas{min-height:0}
 .cad-full-workspace .cad-part-stage>p{flex:none;min-height:24px;margin:0;padding:3px 14px;font-size:11px}
+.cad-selected-part-chip,.cad-ignored-part-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 4px 3px 8px;border:1px solid #5f8192;border-radius:999px;background:#263d4b;color:#e6f4fa;font-size:11px;overflow-wrap:anywhere}
+.cad-selected-part-chip{cursor:grab;user-select:none}.cad-selected-part-chip:active{cursor:grabbing}.cad-selected-part-chip>span,.cad-ignored-part-chip>span{min-width:0;overflow-wrap:anywhere}
+.cad-selection-card .cad-selected-part-chip button,.cad-ignored-part-chip button{flex:none;min-height:28px;padding:4px 8px;border-radius:999px;font-size:11px}
+.cad-selected-part-chip button{border-color:#a65a66;background:#57313a;color:#ffe8e9}.cad-ignored-part-chip button{border-color:#638899;background:#254756;color:#e4f7ff}
+.cad-ignore-zone{position:absolute;z-index:8;left:50%;bottom:32px;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;width:min(620px,calc(100% - 36px));min-height:64px;padding:8px 12px;transform:translateX(-50%);border:1px dashed #d78c95;border-radius:11px;background:#321f28ed;color:#ffe8eb;box-shadow:0 8px 26px #0008;pointer-events:auto;transition:border-color .14s ease,background .14s ease,box-shadow .14s ease}
+.cad-ignore-zone.is-over{border:2px solid #ff929e;background:#532c37f5;box-shadow:0 0 0 4px #ff879522,0 12px 34px #0009}
+.cad-ignore-zone-heading{display:grid;gap:3px;min-width:220px}.cad-ignore-zone-heading strong{font-size:12px}.cad-ignore-zone-heading span{color:#e6bec4;font-size:10px;line-height:1.35}
+.cad-ignored-parts{display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;max-width:100%;max-height:88px;overflow:auto}
 .cad-full-workspace .empty-stage{background:#1c2b37}
 .cad-dialog-backdrop{position:absolute;inset:0;z-index:40;display:grid;place-items:center;background:#07111ca6;backdrop-filter:blur(3px)}
 .cad-create-dialog{display:grid;gap:16px;width:min(430px,calc(100vw - 30px));padding:20px;border:1px solid #698796;border-radius:14px;background:#192b38;color:#f4f8fa;box-shadow:0 25px 80px #000b}
 .cad-create-dialog header,.cad-create-dialog footer{display:flex;justify-content:space-between;gap:12px;align-items:center}.cad-create-dialog h2{margin:0;font-size:19px}.cad-create-dialog p{margin:5px 0 0;color:#b8ccd7;font-size:12px}.cad-create-dialog label{display:grid;gap:7px;color:#adcad7;font-size:11px;font-weight:700;letter-spacing:.04em}
 .cad-create-dialog input,.cad-create-dialog select{width:100%;min-height:42px;padding:8px 10px;border:1px solid #678d9e;border-radius:8px;background:#10232f;color:#fff;font-size:14px}.cad-create-dialog button{min-height:38px;padding:7px 13px;border:1px solid #6c8a9a;border-radius:7px;background:#243b48;color:#eef6fa}.cad-create-dialog footer button{flex:1}.cad-create-dialog .cad-primary{background:#277b87;border-color:#5dc9cf}
+.cad-reassign-parts{padding:10px 12px;border:1px solid #496d80;border-radius:8px;background:#10232f}.cad-reassign-parts>strong{font-size:12px}.cad-reassign-parts ul{max-height:170px;overflow:auto;margin:8px 0 0;padding:0;list-style:none}.cad-reassign-parts li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid #304c5c;font-size:12px;overflow-wrap:anywhere}.cad-reassign-parts small{flex:none;color:#97bdce}.cad-create-dialog .cad-transfer-confirm{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid #bb8e52;border-radius:8px;background:#47382266;color:#f2d8a8;font-size:12px;letter-spacing:0}.cad-create-dialog .cad-transfer-confirm input[type=checkbox]{flex:none;width:17px;height:17px;min-height:17px;margin:0;accent-color:#49bdb8}.cad-create-dialog button:disabled{opacity:.45;cursor:not-allowed}
 .cad-tree-toolbar{display:grid;grid-template-columns:1fr 1fr;gap:7px}.cad-tree-toolbar .cad-primary{grid-column:1/-1}.cad-tree-toolbar button{min-height:36px;border:1px solid #537084;border-radius:6px;background:#263c4b;color:#e2edf2}
 .cad-structure-tree{gap:6px;padding:10px}.cad-structure-tree p{margin:4px 0;color:#bdd0da;font-size:12px}.cad-tree-branch{display:grid;gap:4px;min-width:0}.cad-tree-child{display:grid;gap:4px;padding-left:12px;border-left:1px solid #698a9a}.cad-tree-line{display:flex;gap:4px;align-items:center;min-width:0}.cad-tree-line .cad-tree-label{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:5px;overflow-wrap:anywhere;text-align:left}.cad-tree-line button{min-height:30px;padding:4px 7px;border:1px solid #587588;border-radius:6px;background:#233a49;color:#e1f0f6}.cad-tree-line .cad-tree-label[aria-pressed=true],.cad-tree-joint-line .cad-tree-label{background:#2a4857;border-color:#84b5c5}.cad-tree-line input{min-width:0;flex:1;padding:6px;border:1px solid #75c7d1;border-radius:5px;background:#112c3c;color:#fff}.cad-tree-line button:disabled{opacity:.35}.cad-tree-line small{color:#a7bfcd;font-size:10px;white-space:nowrap}
 .cad-joint-work-window .floating-panel-body>.cad-flow-panel{gap:5px}
@@ -387,6 +397,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
 .cad-joint-work-window .cad-joint-actions button{min-height:25px;padding:3px 5px;font-size:10px}
 @media(max-width:700px){.cad-joint-work-window .cad-joint-editor,.cad-joint-work-window .cad-joint-editor:not(:has(>.cad-joint-limits)){grid-template-columns:repeat(2,minmax(0,1fr))}.cad-joint-work-window .cad-joint-editor>label{grid-column:span 1}.cad-joint-work-window .cad-joint-editor>.cad-joint-limits,.cad-joint-work-window .cad-joint-editor>.cad-point-card,.cad-joint-work-window .cad-joint-editor>.cad-axis-candidates{grid-column:1/-1}.cad-joint-work-window .cad-point-card{grid-template-columns:1fr}.cad-joint-work-window .cad-joint-actions{grid-column:1;grid-row:auto;justify-content:flex-start}}
 @media(max-width:820px){.cad-full-workspace:has(> .cad-controls){display:grid!important;height:100%!important;overflow:hidden!important}.cad-full-workspace .cad-preview{height:100%;min-height:0}.cad-full-workspace .cad-flow{position:static}.cad-panel-switches{margin-left:4px;padding-left:4px}.cad-panel-switches button{font-size:11px}}
+@media(max-width:700px){.cad-ignore-zone{bottom:34px;width:calc(100% - 20px);min-height:58px;padding:7px 9px;gap:6px}.cad-ignore-zone-heading{min-width:160px}.cad-ignored-parts{max-height:66px}}
 
 /* Floating inspectors enlarge their text with their available area. */
 .floating-panel-head{min-height:calc(35px * var(--panel-text-scale,1));font-size:calc(12px * var(--panel-text-scale,1))}
@@ -432,7 +443,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
 @media(max-width:960px){.panel-dock{width:clamp(220px,29vw,280px)}.viewer-workspace>.panel-dock{top:calc(118px * var(--fixed-text-scale,1))}}
 
 /* Clickable world-axis camera control for the URDF viewport. */
-.view-axis-gizmo{position:absolute;z-index:5;top:16px;right:18px;width:112px;height:112px;border:1px solid #506679;border-radius:50%;background:#17232dcc;box-shadow:0 5px 18px #07111b66;backdrop-filter:blur(6px);pointer-events:none}
+.view-axis-gizmo{position:absolute;z-index:5;top:12px;left:50%;width:112px;height:112px;border:1px solid #506679;border-radius:50%;background:#17232dcc;box-shadow:0 5px 18px #07111b66;backdrop-filter:blur(6px);pointer-events:none;transform:translateX(-50%)}
 .view-axis-line{position:absolute;left:56px;top:56px;height:2px;transform-origin:left center;border-radius:2px;opacity:.72}
 .view-axis-line-x{background:#ef6268}.view-axis-line-y{background:#45be88}.view-axis-line-z{background:#55a9f4}
 .view-axis-button,.view-axis-home{position:absolute;z-index:1;width:30px;height:30px;min-width:0;padding:0;border:1px solid currentColor;border-radius:50%;font-size:9px;font-weight:700;line-height:1;box-shadow:0 2px 7px #0006;pointer-events:auto;cursor:pointer;transform:translate(-50%,-50%)}
@@ -442,4 +453,4 @@ button:disabled{opacity:.48;cursor:not-allowed}
 .axis-z-plus{background:#28659b;color:#f0f8ff;border-color:#75bdff}.axis-z-minus{background:#273640;color:#87c6ff}
 .view-axis-home{left:56px;top:56px;width:30px;height:30px;background:#dce7ee;color:#17232d;border:2px solid #fff}
 .view-axis-button:focus-visible,.view-axis-home:focus-visible{outline:2px solid #fff;outline-offset:2px}
-@media(max-width:600px){.view-axis-gizmo{top:10px;right:10px;transform:scale(.9);transform-origin:top right}}
+@media(max-width:600px){.view-axis-gizmo{top:8px;left:50%;transform:translateX(-50%) scale(.9);transform-origin:top center}}
