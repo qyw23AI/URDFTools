@@ -129,7 +129,8 @@ def prepare_native(source: Path, destination: Path, algorithm: str, video_dir: P
             "protocol": protocol_name, "engine": "IsaacLab", "metrics": metrics}
     # The training config does not define held-out test seeds or observed episode
     # success. Keep the comparison protocol incomplete until those are supplied.
-    evidence = {"schema_version": 1, "protocol": {"source_config_sha256": config_sha,
+    evidence = {"schema_version": 1, "protocol": {"robot_category": "quadruped",
+                "source_config_sha256": config_sha,
                 "reward_sha256": _identity(config["env"].get("rewards")),
                 "train_sha256": _identity(train), "evaluation_status": "not_mapped_to_success",
                 "auxiliary_sha256": auxiliary},

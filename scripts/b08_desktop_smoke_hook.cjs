@@ -11,16 +11,18 @@ module.exports = async function runResultsSmoke(window, runId, artifactDir) {
     throw new Error(`B08 UI timeout: ${expression}; ` +
       await window.webContents.executeJavaScript('document.querySelector("main")?.textContent.slice(-600)'));
   };
-  await waitFor(`!!document.querySelector('[aria-label="外部训练结果库"] button')`);
-  await window.webContents.executeJavaScript(`document.querySelector('[aria-label="外部训练结果库"] button').click()`);
-  await waitFor(`document.querySelector('[aria-label="外部训练结果库"]')?.textContent.includes(${JSON.stringify(runId)})`);
+  await waitFor(`!!document.querySelector('.results-header button')`);
+  await window.webContents.executeJavaScript(`document.querySelector('.results-header button').click()`);
+  await waitFor(`!!document.querySelector('.result-project') && !!document.querySelector('.result-project-hero')`);
   const imported = await window.webContents.executeJavaScript(`window.urdftools.resultRuns()`);
   if (!imported.runs.some(item => item.run_id === runId && item.has_evidence))
     throw new Error('B08 import did not publish indexed evidence');
+  if (runId.endsWith('-standard'))
+    await window.webContents.executeJavaScript(`window.urdftools.resultProject(${JSON.stringify(runId)}, ${JSON.stringify(runId)}, true)`);
   await window.reload();
-  await waitFor(`document.querySelectorAll('nav button').length === 4`);
-  await window.webContents.executeJavaScript(`document.querySelectorAll('nav button')[3].click()`);
-  await waitFor(`document.querySelector('[aria-label="外部训练结果库"]')?.textContent.includes(${JSON.stringify(runId)})`);
+  await waitFor(`document.querySelectorAll('nav[aria-label="工作区"] button').length === 3`);
+  await window.webContents.executeJavaScript(`document.querySelectorAll('nav[aria-label="工作区"] button')[2].click()`);
+  await waitFor(`!!document.querySelector('.result-project')`);
   const reference = process.env.URDFTOOLS_B08_SMOKE_REFERENCE;
   const candidate = process.env.URDFTOOLS_B08_SMOKE_CANDIDATE;
   let compared = null;
@@ -29,15 +31,13 @@ module.exports = async function runResultsSmoke(window, runId, artifactDir) {
     if (compared.comparison.comparability.status !== 'matched' || !compared.fixture_only ||
         compared.reference_media.length !== 1 || compared.candidate_media.length !== 1)
       throw new Error('B08 comparison or video metadata invalid');
-    await window.webContents.executeJavaScript(`(() => {
-      const controls = document.querySelectorAll('.result-compare-controls select');
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-      setter.call(controls[0], ${JSON.stringify(reference)}); controls[0].dispatchEvent(new Event('change', {bubbles:true}));
-      setter.call(controls[1], ${JSON.stringify(candidate)}); controls[1].dispatchEvent(new Event('change', {bubbles:true}));
-    })()`);
-    await waitFor(`document.querySelector('.result-compare-controls button')?.disabled === false`);
-    await window.webContents.executeJavaScript(`document.querySelector('.result-compare-controls button').click()`);
-    await waitFor(`document.querySelectorAll('.result-videos video').length === 2`);
+    await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.result-project-select')).find(
+      button => button.textContent.includes(${JSON.stringify(candidate)}))?.click()`);
+    await waitFor(`document.querySelector('.result-project-hero .primary')?.disabled === false`);
+    await window.webContents.executeJavaScript(`document.querySelector('.result-project-hero .primary').click()`);
+    await waitFor(`!!document.querySelector('.result-pair-card')`);
+    await window.webContents.executeJavaScript(`document.querySelector('.result-pair-card').click()`);
+    await waitFor(`document.querySelectorAll('.result-detail-videos video').length === 2`);
     const sha = compared.reference_media[0].source_sha256;
     const video = await window.webContents.executeJavaScript(`(async () => {
       const response = await fetch('urdftools://result/${sha}');

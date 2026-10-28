@@ -74,9 +74,11 @@ def import_native_run(store: Path, source: Path, algorithm: str, videos: Path | 
         report = prepare_native(source, Path(temporary), algorithm, videos)
         with ImportQueue(store / "results") as queue:
             ResultCatalog(queue)
-            prior = queue.db.execute("SELECT run_id FROM experiments WHERE run_id=?", (report["run_id"],)).fetchone()
+            prior = queue.db.execute("SELECT run_id,job_id FROM experiments WHERE run_id=?", (report["run_id"],)).fetchone()
             if prior:
-                return {"status": "already_imported", "run_id": prior["run_id"], "native_source": report}
+                evidence = ResultWorkflow(queue).ingest(prior["run_id"], prior["job_id"])
+                return {"status": "already_imported", "run_id": prior["run_id"],
+                        "evidence": evidence, "native_source": report}
         result = import_bundle(store, Path(temporary))
         result["native_source"] = report
         return result

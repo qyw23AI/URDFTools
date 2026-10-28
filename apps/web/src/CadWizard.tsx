@@ -424,6 +424,17 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const assignedCount = Object.keys(groupNames).length;
   const unassignedParts = draft?.parts.filter(part => !groupNames[part.name] && !ignoredPartSet.has(part.name)) || [];
   const allPartsAssigned = partsResolved(draft, groupNames, ignoredParts);
+  const pendingJointIndex = config?.joints.findIndex(joint => !joint.confirmed) ?? -1;
+  const pendingJointCount = config?.joints.filter(joint => !joint.confirmed).length || 0;
+  const missingDensityParts = draft?.parts.filter(part => {
+    if (ignoredPartSet.has(part.name)) return false;
+    const raw = densities[part.name];
+    const value = raw?.trim() ? Number(raw) : NaN;
+    return !Number.isFinite(value) || value <= 0;
+  }) || [];
+  const incompleteDriveJoints = config?.joints.filter(joint => joint.type !== 'fixed' &&
+    (!Number.isFinite(joint.effort) || !(joint.effort! > 0) ||
+     !Number.isFinite(joint.velocity) || !(joint.velocity! > 0))) || [];
   const assembling = step === 'links' || step === 'joints';
   function toggleLinkVisibility(name: string) {
     const parts = config?.links.find(link => link.name === name)?.parts || [];
@@ -760,13 +771,19 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           <button onClick={() => setJointValues({})}>全部复位</button>
         </section></FloatingPanel>}
       {step === 'export' && draft && config && <section className="cad-flow-panel">
-        <small className="cad-eyebrow">步骤 4 · 物理属性与导出</small><h2>验证并导出 URDF</h2>
+        <small className="cad-eyebrow">步骤 3 · 物理属性与导出</small><h2>验证并导出 URDF</h2>
         <p>质量、质心和惯量由原始 CAD 实体与材料密度计算。请按实际材料填写密度；未知值不自动猜测。</p>
         <div className="cad-progress-line"><span>关节确认</span><strong>{confirmedCount}/{config.joints.length}</strong></div>
         {!allPartsAssigned && <p role="status">请先为每个零件创建 Link，或将不需要的零件拖入视口下方的简化忽略区。</p>}
-        {allPartsAssigned && !allConfirmed && <button onClick={() => { setStep('links'); setPanels(previous => ({...previous, link: true})); }}>返回 Link 树选择待确认 Joint</button>}
-        {config.joints.some(joint => joint.type !== 'fixed' && (!joint.effort || !joint.velocity)) &&
-          <p role="status">活动关节还需确认最大力/力矩与最大速度。预览值不能代替真实驱动参数。</p>}
+        {allPartsAssigned && !allConfirmed && <div className="cad-export-blocker" role="status">
+          <span>还有 {pendingJointCount} 个 Joint 未确认。确认关节类型和连接位置后才能导出。</span>
+          {pendingJointIndex >= 0 && <button type="button" onClick={() => selectJoint(pendingJointIndex)}>
+            继续确认：{config.joints[pendingJointIndex].name}</button>}
+        </div>}
+        {missingDensityParts.length > 0 && <p role="status">还有 {missingDensityParts.length} 个零件需要填写正数材料密度：
+          {missingDensityParts.slice(0, 4).map(part => part.name).join('、')}{missingDensityParts.length > 4 ? ' 等' : ''}。</p>}
+        {incompleteDriveJoints.length > 0 && <p role="status">还有 {incompleteDriveJoints.length} 个活动关节缺少正数最大力/力矩或最大速度：
+          {incompleteDriveJoints.slice(0, 4).map(joint => joint.name).join('、')}{incompleteDriveJoints.length > 4 ? ' 等' : ''}。</p>}
         <div className="cad-density-list">{draft.parts.filter(part => !ignoredPartSet.has(part.name)).map(part => <label key={part.name}>
           <span>{part.name}</span><span>密度 kg/m³</span>
           <input type="number" min="0" step="any" aria-label={`${part.name} density`}
@@ -775,7 +792,8 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         <details><summary>转换配置</summary><p>可保存当前 Link、关节和材料设置，之后继续编辑同一 CAD 文件。</p>
           <button onClick={() => void saveConfig()}>保存配置 JSON</button>
           <button onClick={() => void loadConfig()}>载入配置 JSON</button></details>
-        <button className="cad-primary" disabled={busy || !allPartsAssigned || !allConfirmed} onClick={() => void exportPackage()}>
+        <button className="cad-primary" disabled={busy || !allPartsAssigned || !allConfirmed ||
+          missingDensityParts.length > 0 || incompleteDriveJoints.length > 0} onClick={() => void exportPackage()}>
           导出 URDF / ROS ZIP 并检查</button>
         {previewBusy && <p role="status">正在计算模型预览…</p>}
         {exportReport && <div className="cad-export-result" role="status"><strong>导出完成</strong>

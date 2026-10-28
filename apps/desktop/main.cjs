@@ -1354,6 +1354,11 @@ app.whenReady().then(() => {
             setter.call(el,'revolute'); el.dispatchEvent(new Event('change',{bubbles:true}));
           })()`);
           await waitForCad(`document.querySelector('[aria-label="OffsetPart_joint 下限"]') !== null && document.querySelector('[aria-label="OffsetPart_joint 上限"]') !== null`);
+          await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-flow button')].find(b => b.textContent.includes('验证导出'))?.click()`);
+          await waitForCad(`[...document.querySelectorAll('[role="status"]')].some(x => x.textContent.includes('还有 1 个 Joint 未确认')) &&
+            [...document.querySelectorAll('button')].find(b => b.textContent.includes('导出 URDF / ROS ZIP 并检查'))?.disabled`);
+          await window.webContents.executeJavaScript(`document.querySelector('.cad-export-blocker button')?.click()`);
+          await waitForCad(`document.querySelector('[aria-label="OffsetPart_joint type"]') !== null`);
           await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent === '确认完成')?.click()`);
           await window.webContents.executeJavaScript(`(() => { const button=[...document.querySelectorAll('.cad-panel-switches button')].find(b => b.textContent === '关节试转'); if (button?.getAttribute('aria-pressed') === 'false') button.click(); })()`);
           await waitForCad(`document.querySelector('[aria-label="试转 OffsetPart_joint"]') !== null`);
@@ -1415,7 +1420,8 @@ app.whenReady().then(() => {
               })()`);
             };
             await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('导出 URDF / ROS ZIP 并检查'))?.click()`);
-            await waitForCad(`[...document.querySelectorAll('[role="alert"]')].some(x => x.textContent.includes('缺少明确的材料密度'))`);
+            await waitForCad(`[...document.querySelectorAll('[role="status"]')].some(x => x.textContent.includes('需要填写正数材料密度')) &&
+              [...document.querySelectorAll('button')].find(b => b.textContent.includes('导出 URDF / ROS ZIP 并检查'))?.disabled`);
             await setNumber('BasePart density', 2700);
             await setNumber('OffsetPart density', 2700);
             await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-flow button')].find(b => b.textContent.includes('配置 Link / Joint'))?.click()`);

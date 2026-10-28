@@ -1,6 +1,6 @@
 {
   "phase": "B08",
-  "timestamp": "20261023T023820292118Z",
+  "timestamp": "20261028T065528370370Z",
   "status": "passed",
   "checks": [
     {
@@ -20,8 +20,8 @@
         "-v"
       ],
       "exit_code": 0,
-      "log": "artifacts/B08/runs/20261023T023820292118Z/two-category-import-comparison-and-media.log",
-      "log_sha256": "dc92c1521c5f1c30948271d7477b89f3dae37044e09237f42fded1973e9b50df",
+      "log": "artifacts/B08/runs/20261028T065528370370Z/two-category-import-comparison-and-media.log",
+      "log_sha256": "5bd84bd7cd1a3cc2b1580d5fb95625b7f34e664ccb6c6956de8c3de0043230b7",
       "status": "passed"
     },
     {
@@ -34,7 +34,7 @@
         "scripts/b08_desktop_smoke.py"
       ],
       "exit_code": 0,
-      "log": "artifacts/B08/runs/20261023T023820292118Z/four-electron-imports-video-and-restart.log",
+      "log": "artifacts/B08/runs/20261028T065528370370Z/four-electron-imports-video-and-restart.log",
       "log_sha256": "8ef42087ead327c7ced52f3637b570e7c646a2e9597a2126e2ce94ccb8757419",
       "status": "passed"
     }

@@ -46,6 +46,13 @@ class ResultWorkflow:
         if row is None or row["job_id"] != job_id:
             raise ImportFailure("Run not bound to this import job")
         info = json.loads(row["metadata_json"])
+        # Native imports made before the category fix may have completed their
+        # immutable job but failed here. Recover only that identifiable format.
+        if ("robot_category" not in protocol and
+                protocol.get("evaluation_status") == "not_mapped_to_success" and
+                isinstance(protocol.get("source_config_sha256"), str) and
+                len(protocol["source_config_sha256"]) == 64):
+            protocol = dict(protocol, robot_category=info["robot_category"])
         if protocol.get("robot_category") != info["robot_category"]:
             raise ImportFailure("Protocol category differs from imported robot")
         if not isinstance(evidence["seed_runs"], list) or not evidence["seed_runs"]:
