@@ -1369,24 +1369,60 @@ app.whenReady().then(() => {
           await waitForCad(`document.querySelector('.cad-part-canvas')?.dataset.motionMatrix !== '${beforeTrial}'`);
           await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-panel-switches button')].find(b => b.textContent === '关节试转')?.click()`);
           await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-flow button')].find(b => b.textContent.includes('验证导出'))?.click()`);
-          await waitForCad(`Number(document.querySelector('[aria-label="三维机器人查看器"]')?.dataset.treeLinkCount) === 2`);
-          await window.webContents.executeJavaScript(`[...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.trim() === '关节')?.click()`);
-          await waitForCad(`document.querySelector('input[aria-label="OffsetPart_joint"]') !== null`);
+          await waitForCad(`Number(document.querySelector('.cad-part-canvas')?.dataset.linkCount) === 2 &&
+            document.querySelector('.cad-export-window input[aria-label="BasePart density"]') !== null`);
           const event = await window.webContents.executeJavaScript(`(() => {
-            const v=document.querySelector('[aria-label="三维机器人查看器"]');
-            const slider=document.querySelector('input[aria-label="OffsetPart_joint"]');
-            return {linkCount:Number(v.dataset.treeLinkCount),jointCount:Number(v.dataset.treeJointCount),
-              meshCount:Number(v.dataset.meshCount),jointMin:Number(slider?.min),jointMax:Number(slider?.max),
-              unconfirmed:document.querySelector('.cad-wizard').textContent.includes('1/1 个关节已确认')};
+            const v=document.querySelector('.cad-part-canvas');
+            return {linkCount:Number(v.dataset.linkCount),jointCount:Number(v.dataset.jointCount),
+              meshCount:Number(v.dataset.visiblePartCount),
+              unconfirmed:document.querySelector('.cad-wizard').textContent.includes('1/1 个关节已确认'),
+              floatingPanel:!!document.querySelector('.cad-export-window.is-docked')};
           })()`);
-          if (event.jointCount !== 1 || event.meshCount < 2 || event.jointMin !== -1 ||
-              event.jointMax !== 1 || !event.unconfirmed) throw new Error('CAD preview mismatch: '+JSON.stringify(event));
-          const initialQuaternion = await window.webContents.executeJavaScript(`document.querySelector('[data-joint-quaternion]')?.dataset.jointQuaternion`);
-          await window.webContents.executeJavaScript(`document.querySelector('input[aria-label="OffsetPart_joint"]').focus()`);
-          window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
-          window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
-          await waitForCad(`document.querySelector('[data-joint-quaternion]')?.dataset.jointQuaternion !== '${initialQuaternion}'`);
-          const zQuaternion = await window.webContents.executeJavaScript(`document.querySelector('[data-joint-quaternion]')?.dataset.jointQuaternion`);
+          if (event.jointCount !== 1 || event.meshCount < 2 || !event.unconfirmed || !event.floatingPanel)
+            throw new Error('CAD step 3 viewport mismatch: '+JSON.stringify(event));
+          const densityPoint = await window.webContents.executeJavaScript(`(() => {
+            const input=document.querySelector('.cad-export-window input[aria-label="BasePart density"]');
+            input.scrollIntoView({block:'center'});
+            const rect=input.getBoundingClientRect();
+            return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2),
+              hit:document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===input};
+          })()`);
+          if (!densityPoint.hit) throw new Error('CAD export density input is covered: '+JSON.stringify(densityPoint));
+          window.webContents.sendInputEvent({type:'mouseDown',x:densityPoint.x,y:densityPoint.y,button:'left',clickCount:1});
+          window.webContents.sendInputEvent({type:'mouseUp',x:densityPoint.x,y:densityPoint.y,button:'left',clickCount:1});
+          await waitForCad(`document.activeElement?.getAttribute('aria-label') === 'BasePart density'`);
+          const stage3BeforeSelect = await window.webContents.executeJavaScript(`document.querySelector('.cad-part-canvas').dataset.selectedParts`);
+          await window.webContents.executeJavaScript(`(async () => {
+            const host=document.querySelector('.cad-part-canvas'),canvas=host.querySelector('canvas');
+            const rect=canvas.getBoundingClientRect();
+            for (const part of JSON.parse(host.dataset.partScreenPositions)) {
+              for (const dx of [0,-8,8,-16,16]) for (const dy of [0,-8,8,-16,16]) {
+                const x=rect.left+part.x+dx,y=rect.top+part.y+dy;
+                canvas.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:x,clientY:y}));
+                canvas.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,clientX:x,clientY:y}));
+                await new Promise(resolve=>requestAnimationFrame(resolve));
+                if (host.dataset.selectedParts !== '${stage3BeforeSelect}') return;
+              }
+            }
+          })()`);
+          await waitForCad(`document.querySelector('.cad-part-canvas')?.dataset.selectedParts !== '${stage3BeforeSelect}'`);
+          const stage3BeforeDrag = await window.webContents.executeJavaScript(`(() => {
+            const v=document.querySelector('.cad-part-canvas');
+            return {model:v.dataset.modelQuaternion,camera:v.dataset.cameraPosition,selected:v.dataset.selectedParts};
+          })()`);
+          await window.webContents.executeJavaScript(`(() => {
+            const canvas=document.querySelector('.cad-part-canvas canvas');
+            const rect=canvas.getBoundingClientRect(),x=rect.left+rect.width*.5,y=rect.top+rect.height*.5;
+            canvas.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:x,clientY:y}));
+            canvas.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,button:0,clientX:x+70,clientY:y+30}));
+            canvas.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,clientX:x+70,clientY:y+30}));
+          })()`);
+          await waitForCad(`document.querySelector('.cad-part-canvas')?.dataset.modelQuaternion !== '${stage3BeforeDrag.model}'`);
+          const stage3AfterDrag = await window.webContents.executeJavaScript(`(() => {
+            const v=document.querySelector('.cad-part-canvas');
+            return {model:v.dataset.modelQuaternion,camera:v.dataset.cameraPosition};
+          })()`);
+          if (stage3AfterDrag.camera !== stage3BeforeDrag.camera) throw new Error('CAD step 3 moved the camera instead of robot');
           await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-flow button')].find(b => b.textContent.includes('配置 Link / Joint'))?.click()`);
           await window.webContents.executeJavaScript(`document.querySelector('[aria-label="编辑关节 OffsetPart_joint"]')?.click()`);
           await waitForCad(`document.querySelector('[aria-label="OffsetPart_joint type"]') !== null`);
@@ -1395,21 +1431,13 @@ app.whenReady().then(() => {
           await waitForCad(`document.querySelector('.cad-wizard').textContent.includes('0/1 个关节已确认')`);
           await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent === '确认完成')?.click()`);
           await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-flow button')].find(b => b.textContent.includes('验证导出'))?.click()`);
-          await waitForCad(`Number(document.querySelector('[aria-label="三维机器人查看器"]')?.dataset.treeLinkCount) === 2`);
-          await window.webContents.executeJavaScript(`[...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.trim() === '关节')?.click()`);
-          await waitForCad(`document.querySelector('input[aria-label="OffsetPart_joint"]') !== null`);
-          await window.webContents.executeJavaScript(`document.querySelector('input[aria-label="OffsetPart_joint"]').focus()`);
-          window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
-          window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
-          await waitForCad(`document.querySelector('[data-joint-quaternion]')?.dataset.jointQuaternion && document.querySelector('[data-joint-quaternion]')?.dataset.jointQuaternion !== '${zQuaternion}'`);
-          const xQuaternion = await window.webContents.executeJavaScript(`document.querySelector('[data-joint-quaternion]')?.dataset.jointQuaternion`);
-          const z = zQuaternion.split(',').map(Number), x = xQuaternion.split(',').map(Number);
-          if (Math.abs(z[2]) < 0.4 || Math.abs(z[0]) > 0.01 || Math.abs(x[0]) < 0.4 || Math.abs(x[2]) > 0.01) {
-            throw new Error('Corrected CAD joint axis did not change rotation: '+JSON.stringify({zQuaternion,xQuaternion}));
-          }
+          await waitForCad(`Number(document.querySelector('.cad-part-canvas')?.dataset.linkCount) === 2 &&
+            document.querySelector('.cad-export-window input[aria-label="BasePart density"]') !== null`);
           const png = (await window.webContents.capturePage()).toPNG();
           fs.writeFileSync(path.join(process.env.URDFTOOLS_SMOKE_ARTIFACT_DIR, 'cad-wizard.png'), png);
-          console.log(JSON.stringify({ event: 'desktop_cad_wizard_smoke', ...event, zQuaternion, xQuaternion, screenshotBytes: png.length }));
+          console.log(JSON.stringify({ event: 'desktop_cad_wizard_smoke', ...event,
+            step3SelectedParts:await window.webContents.executeJavaScript(`document.querySelector('.cad-part-canvas').dataset.selectedParts`),
+            step3ModelMoved:stage3AfterDrag.model !== stage3BeforeDrag.model, screenshotBytes: png.length }));
           if (process.env.URDFTOOLS_CAD_EXPORT_SMOKE) {
             const setNumber = async (label, value) => {
               await window.webContents.executeJavaScript(`(() => {

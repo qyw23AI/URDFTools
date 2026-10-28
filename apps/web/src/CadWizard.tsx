@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
-import { RobotViewer, type RobotImport } from './RobotViewer';
 import { CadPartCanvas } from './CadPartCanvas';
 import { FloatingPanel, PanelDockProvider } from './FloatingPanel';
 import { findJointCandidates, inferJoint, type JointAxisCandidate } from './cadJointInference';
@@ -53,7 +52,6 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const [groupNames, setGroupNames] = useState<Record<string, string>>(
     Object.fromEntries((initialDiscovery?.configuration.links || []).flatMap(link => link.parts.map(part =>
       [part, link.name === initialDiscovery?.configuration.root ? 'base_link' : link.name]))));
-  const [preview, setPreview] = useState<RobotImport | null>(null);
   const [selectedPart, setSelectedPart] = useState<string | null>(null);
   const [selectedParts, setSelectedParts] = useState<string[]>([]);
   const [hiddenParts, setHiddenParts] = useState<string[]>([]);
@@ -81,7 +79,6 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const [exportReport, setExportReport] = useState<{path: string; sha256: string; validation: {mujoco_raw: {fixed_base_mass_excluded_kg: number}; mujoco_floating: {mass_kg: number}; training_ready: boolean}; massProperties: {name: string; mass_kg: number; center_of_mass_local_m: number[]; inertia_com_kg_m2: number[][]}[]} | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [previewBusy, setPreviewBusy] = useState(false);
   const [draggingCad, setDraggingCad] = useState(false);
   const [ignoreDropActive, setIgnoreDropActive] = useState(false);
   const [draftHydrated, setDraftHydrated] = useState(Boolean(initialDiscovery || modeling));
@@ -145,7 +142,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     newLinkName, newLinkParent, namePreset, step, panels, groupingApplied, activeJointIndex, densities]);
 
   function applyDiscovery(result: Discovery) {
-    setDraft(result.draft); setMeshParts(result.meshParts); setConfig(result.configuration); setExchangeReport(result.exchangeReport); setPreview(null); setDensities({}); setExportReport(null);
+    setDraft(result.draft); setMeshParts(result.meshParts); setConfig(result.configuration); setExchangeReport(result.exchangeReport); setDensities({}); setExportReport(null);
     setSelectedPart(null); setStep('links'); setActiveJointIndex(0);
     setSelectedParts([]); setHiddenParts([]); setNewLinkName('base_link'); setNewLinkParent('base_link'); setNamePreset('quadruped8');
     setDraggingLink(null); setDropParent(null); setParentNames({}); setGroupNames({});
@@ -182,14 +179,14 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     setSelectedParts(previous => previous.filter(part => part !== name));
     setSelectedPart(previous => previous === name ? null : previous);
     setDensities(previous => Object.fromEntries(Object.entries(previous).filter(([part]) => part !== name)));
-    setPreview(null); setExportReport(null); setJointValues({});
+    setExportReport(null); setJointValues({});
     setError(`${name} 已加入简化忽略区；不会导出它的网格、碰撞体、质量或惯量。`);
   }
   function restoreIgnoredPart(name: string) {
     setConfig(previous => previous && ({...previous,
       ignored_parts: (previous.ignored_parts || []).filter(part => part !== name)}));
     setHiddenParts(previous => previous.filter(part => part !== name));
-    setPreview(null); setExportReport(null); setJointValues({});
+    setExportReport(null); setJointValues({});
     setError(`${name} 已恢复为未分组零件，请将它加入某个 Link 后再导出。`);
   }
   function dropPartIntoIgnoreZone(event: DragEvent<HTMLDivElement>) {
@@ -211,7 +208,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         ...previous.filter(part => !targetParts.has(part) && !selectedParts.includes(part)),
         ...(targetWasHidden ? selectedParts : [])
       ])]);
-      setPreview(null); setExportReport(null); setJointValues({});
+      setExportReport(null); setJointValues({});
       setSelectedParts([]); setSelectedPart(null); setReassignmentTarget(null); setRemoveFromOtherLinks(false);
       setError(`已用所选零件替换 ${reassignmentTarget} 的构成；受影响的 Joint 请重新确认`);
     } catch (cause) { setError(String(cause instanceof Error ? cause.message : cause)); }
@@ -239,7 +236,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
       links: name === 'base_link' ? [link] : [...previous.links.filter(item => Object.values(groupNames).includes(item.name)), link],
       joints: name === 'base_link' ? [] : [...previous.joints, nextJoint!]}));
     setGroupNames(previous => ({...previous, ...Object.fromEntries(selectedParts.map(part => [part, name]))}));
-    setGroupingApplied(true); setPreview(null); setJointValues({});
+    setGroupingApplied(true); setJointValues({});
     if (name !== 'base_link') { setParentNames(previous => ({...previous, [name]: parent})); setActiveJointIndex(config?.joints.length || 0); }
     setHiddenParts(previous => [...new Set([...previous, ...selectedParts])]);
     setSelectedParts([]); setSelectedPart(null); setNewLinkName(''); setNewLinkParent(name); setError(''); setLinkDialogOpen(false);
@@ -259,7 +256,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     setDraftHydrated(false);
     try {
       await window.urdftools.cadDraftClear();
-      setDraft(null); setMeshParts(undefined); setConfig(null); setExchangeReport(null); setPreview(null);
+      setDraft(null); setMeshParts(undefined); setConfig(null); setExchangeReport(null);
       setGroupNames({}); setParentNames({}); setSelectedParts([]); setHiddenParts([]);
       setDensities({}); setExportReport(null); setStep('import'); setPanels({link: true, joint: false, motion: false});
       setGroupingApplied(false); setDraftSaveState('idle'); setDraftSavedAt(''); setError('');
@@ -273,21 +270,6 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   function updateJoint(index: number, patch: Partial<Joint>) {
     setConfig(previous => previous && ({...previous, joints: previous.joints.map((joint, i) => i === index ? {...joint, ...patch, confirmed: patch.confirmed ?? false} : joint)}));
   }
-  useEffect(() => {
-    if (!draft || !config || !partsResolved(draft, groupNames, config.ignored_parts || []) || !groupingApplied) return;
-    if (config.joints.some(joint => !joint.confirmed)) { setPreview(null); return; }
-    let cancelled = false;
-    const handle = window.setTimeout(async () => {
-      if (!window.urdftools) return;
-      setPreviewBusy(true); setError('');
-      try {
-        const result = await window.urdftools.cadPreview(config);
-        if (!cancelled) { setPreview(result); setError(''); }
-      } catch (cause) { if (!cancelled) { setPreview(null); setError(String(cause)); } }
-      finally { if (!cancelled) setPreviewBusy(false); }
-    }, 700);
-    return () => { cancelled = true; window.clearTimeout(handle); };
-  }, [draft, config, groupNames, groupingApplied]);
   async function saveConfig() {
     if (!config || !window.urdftools) return;
     try { await window.urdftools.saveCadConfig({...config, densities_kg_m3: densities}); setError(''); }
@@ -299,7 +281,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
       const loaded = await window.urdftools.loadCadConfig();
       if (!loaded) return;
       if (loaded.source_sha256 !== draft?.source_sha256) throw new Error('配置来源与当前 STEP 不匹配');
-      setConfig({...loaded, ignored_parts: loaded.ignored_parts || []}); setPreview(null); setDensities(loaded.densities_kg_m3 || {}); setExportReport(null);
+      setConfig({...loaded, ignored_parts: loaded.ignored_parts || []}); setDensities(loaded.densities_kg_m3 || {}); setExportReport(null);
       setGroupingApplied(true); setJointValues({});
       setSelectedPart(null);
       setGroupNames(Object.fromEntries(loaded.links.flatMap(link => link.parts.map(part => [part, link.name]))));
@@ -449,7 +431,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
       joints: previous.joints.filter(joint => joint.child !== name)}));
     setHiddenParts(previous => previous.filter(part => !parts.includes(part)));
     setParentNames(previous => Object.fromEntries(Object.entries(previous).filter(([child]) => child !== name)));
-    setPreview(null); setJointValues({});
+    setJointValues({});
     if (name === 'base_link') setNewLinkName('base_link');
   }
   function reparentLink(child: string, parent: string) {
@@ -472,7 +454,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
       setStep('joints'); setPanels(previous => ({...previous, link: true, joint: true}));
       setHiddenParts(previous => previous.filter(part => !parentLink.parts.includes(part) && !childLink.parts.includes(part)));
       setAxisPickPoints(null); setShowAxisCandidates(false);
-      setPreview(null); setExportReport(null); setJointValues({});
+      setExportReport(null); setJointValues({});
       setError(`已将 ${child} 移到 ${parent} 下方；旧 Joint 已删除，新 Joint ${result.joints[result.newJointIndex].name} 请重新设置并确认`);
     } catch (cause) { setError(String(cause instanceof Error ? cause.message : cause)); }
   }
@@ -770,7 +752,9 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           })}
           <button onClick={() => setJointValues({})}>全部复位</button>
         </section></FloatingPanel>}
-      {step === 'export' && draft && config && <section className="cad-flow-panel">
+      {step === 'export' && draft && config && <FloatingPanel title="验证并导出 URDF"
+        initial={{x: 16, y: 16, width: 350, height: 500}} dockSide="right" dockOrder={0}
+        className="cad-work-window cad-export-window"><section className="cad-flow-panel">
         <small className="cad-eyebrow">步骤 3 · 物理属性与导出</small><h2>验证并导出 URDF</h2>
         <p>质量、质心和惯量由原始 CAD 实体与材料密度计算。请按实际材料填写密度；未知值不自动猜测。</p>
         <div className="cad-progress-line"><span>关节确认</span><strong>{confirmedCount}/{config.joints.length}</strong></div>
@@ -795,7 +779,6 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         <button className="cad-primary" disabled={busy || !allPartsAssigned || !allConfirmed ||
           missingDensityParts.length > 0 || incompleteDriveJoints.length > 0} onClick={() => void exportPackage()}>
           导出 URDF / ROS ZIP 并检查</button>
-        {previewBusy && <p role="status">正在计算模型预览…</p>}
         {exportReport && <div className="cad-export-result" role="status"><strong>导出完成</strong>
           <p>{exportReport.path}</p><p>MuJoCo 浮动基座质量：{exportReport.validation.mujoco_floating.mass_kg.toPrecision(8)} kg</p>
           <p>原始固定基座编译排除质量：{exportReport.validation.mujoco_raw.fixed_base_mass_excluded_kg.toPrecision(8)} kg</p>
@@ -808,20 +791,19 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
             </div>)}
           </details>
         </div>}
-      </section>}
+      </section></FloatingPanel>}
       {error && <p role={error.startsWith('已') || error.startsWith('分组') ? 'status' : 'alert'}>{error}</p>}
     </div>
-    <div className="cad-preview">{step === 'export' && preview?.status === 'ready' ?
-      <RobotViewer report={preview} showJointGizmos={modeling} /> : draft ?
+    <div className="cad-preview">{draft ?
       <div className="cad-part-stage"><header><strong>{step === 'joints' && panels.joint && !panels.motion ? 'Joint 轴线工作区' : 'CAD 零件工作区'}</strong>
         <span>单击选择 · 左键旋转 · 右键平移 · 滚轮缩放</span></header>
         <CadPartCanvas parts={canvasParts}
-          selected={step === 'links' ? selectedParts : selectedPart ? [selectedPart] : []}
-          hidden={hiddenParts}
+          selected={step === 'links' || step === 'export' ? selectedParts : selectedPart ? [selectedPart] : []}
+          hidden={step === 'export' ? [] : hiddenParts}
           fallbackBoxes={modeling}
           links={groupingApplied ? config?.links : undefined} joints={groupingApplied ? config?.joints : undefined} jointValues={jointValues}
-          onSelect={step === 'links' ? togglePart : setSelectedPart}
-          selectOverlaps={step === 'links'}
+          onSelect={step === 'links' || step === 'export' ? togglePart : setSelectedPart}
+          selectOverlaps={step === 'links' || step === 'export'}
           onLoadError={message => setError(message)}
           onPick={pickJointPoint} pickingJoint={step === 'joints' && groupingApplied && panels.joint}
           jointOrigin={step === 'joints' && panels.joint ? selectedJoint?.origin_m : undefined}

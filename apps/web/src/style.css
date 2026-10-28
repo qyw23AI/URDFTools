@@ -424,6 +424,7 @@ button:disabled{opacity:.48;cursor:not-allowed}
 
 /* Imported models open with ordered inspectors in two scrollable side rails. */
 .panel-dock{position:absolute;z-index:30;display:flex;flex-direction:column;gap:8px;width:clamp(230px,23vw,350px);padding:0 0 8px;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin;pointer-events:auto}
+.panel-dock:empty{pointer-events:none}
 .panel-dock-left{left:8px}.panel-dock-right{right:8px}
 .viewer-workspace>.panel-dock{top:calc(112px * var(--fixed-text-scale,1));bottom:8px}
 .cad-full-workspace>.panel-dock{top:calc(62px * var(--fixed-text-scale,1));bottom:8px}

@@ -357,6 +357,15 @@ export function CadPartCanvas({ parts, selected, hidden = [], fallbackBoxes = fa
       element.dataset.jointAxis = pivot.visible ? joinPoint(axisRef.current || [0, 0, 1]) : '';
       element.dataset.modelQuaternion = modelRoot.quaternion.toArray().map(value => value.toFixed(6)).join(',');
       element.dataset.modelPosition = joinPoint(modelRoot.position.toArray());
+      element.dataset.selectedParts = selectedRef.current.join(',');
+      element.dataset.visiblePartCount = String(meshes.filter(mesh => mesh.visible).length);
+      element.dataset.linkCount = String(linksRef.current.length);
+      element.dataset.jointCount = String(jointsRef.current.length);
+      element.dataset.partScreenPositions = JSON.stringify(meshes.filter(mesh => mesh.visible).map(mesh => {
+        const point = mesh.getWorldPosition(new THREE.Vector3()).project(camera);
+        return {name: mesh.name, x: Math.round((point.x + 1) * width / 2),
+          y: Math.round((1 - point.y) * height / 2)};
+      }));
       element.dataset.candidateCount = String(candidateVisuals.length);
       element.dataset.hoveredCandidate = String(hoveredCandidate);
       element.dataset.candidateScreenPositions = JSON.stringify(candidateVisuals.map(visual => {
