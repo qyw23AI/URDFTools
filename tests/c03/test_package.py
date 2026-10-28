@@ -67,6 +67,8 @@ class CadPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ExportError, 'density assignment'):
                 write_package_zip(self.source, self.config, {'BasePart': 2700}, target)
             with self.assertRaisesRegex(ExportError, 'density'):
+                write_package_zip(self.source, self.config, {'BasePart': 2700, 'OffsetPart': -1}, target)
+            with self.assertRaisesRegex(ExportError, 'fully massless Link'):
                 write_package_zip(self.source, self.config, {'BasePart': 2700, 'OffsetPart': 0}, target)
             changed = copy.deepcopy(self.config)
             del changed['joints'][0]['effort']
@@ -77,6 +79,26 @@ class CadPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'human confirmation'):
                 write_package_zip(self.source, changed, self.densities, target)
             self.assertFalse(target.exists())
+
+    def test_zero_density_part_keeps_geometry_without_mass_contribution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder)/'massless-part.zip'
+            config = copy.deepcopy(self.config)
+            config['root'] = 'base_link'
+            config['links'] = [{'name': 'base_link', 'parts': ['BasePart', 'OffsetPart']}]
+            config['joints'] = []
+            result = write_package_zip(self.source, config, {'BasePart': 2700, 'OffsetPart': 0}, target)
+            self.assertEqual(result['metadata']['zero_density_parts'], ['OffsetPart'])
+            self.assertAlmostEqual(result['metadata']['total_mass_kg'], 0.0027, places=12)
+            self.assertEqual(len(result['files']), 6)
+            with zipfile.ZipFile(target) as archive:
+                urdf = archive.read('urdftools_robot/robot.urdf').decode()
+                self.assertIn('OffsetPart_proxy', urdf)
+                self.assertIn('meshes/OffsetPart.stl', urdf)
+            process = subprocess.run([str(ROOT/'.tools/sim-venv/bin/python'),
+                str(ROOT/'scripts/validate_cad_package.py'), str(target)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(process.returncode, 0, process.stderr)
 
     def test_removed_mesh_fails_reimport_and_independent_validation(self):
         with tempfile.TemporaryDirectory() as folder:

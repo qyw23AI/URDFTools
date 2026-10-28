@@ -303,9 +303,11 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         const raw = densities[part.name];
         if (!raw?.trim()) throw new Error(`${part.name} 缺少明确的材料密度`);
         const value = Number(raw);
-        if (!Number.isFinite(value) || value <= 0) throw new Error(`${part.name} 的密度必须是正数 kg/m³`);
+        if (!Number.isFinite(value) || value < 0) throw new Error(`${part.name} 的密度必须是非负数 kg/m³`);
         assigned[part.name] = value;
       }
+      for (const link of config.links) if (!link.parts.some(part => assigned[part] > 0))
+        throw new Error(`${link.name} 至少需要一个正密度零件，不能导出完全无质量的 Link`);
       for (const joint of config.joints.filter(item => item.type !== 'fixed')) {
         if (!Number.isFinite(joint.effort) || !(joint.effort! > 0) ||
             !Number.isFinite(joint.velocity) || !(joint.velocity! > 0)) {
@@ -412,8 +414,12 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     if (ignoredPartSet.has(part.name)) return false;
     const raw = densities[part.name];
     const value = raw?.trim() ? Number(raw) : NaN;
-    return !Number.isFinite(value) || value <= 0;
+    return !Number.isFinite(value) || value < 0;
   }) || [];
+  const zeroDensityParts = draft?.parts.filter(part => !ignoredPartSet.has(part.name) &&
+    densities[part.name]?.trim() && Number(densities[part.name]) === 0) || [];
+  const zeroMassLinks = config?.links.filter(link => link.parts.length > 0 &&
+    link.parts.every(part => densities[part]?.trim() && Number(densities[part]) === 0)) || [];
   const incompleteDriveJoints = config?.joints.filter(joint => joint.type !== 'fixed' &&
     (!Number.isFinite(joint.effort) || !(joint.effort! > 0) ||
      !Number.isFinite(joint.velocity) || !(joint.velocity! > 0))) || [];
@@ -711,10 +717,10 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
               onBlur={event => { const parsed = parseVector(event.target.value);
                 if (parsed) updateJoint(activeJointIndex, {origin_m: parsed}); else setError('原点必须是三个有限数值'); }} /></label>
             {selectedJoint.type !== 'fixed' && <>
-              <label>最大力/力矩 <input aria-label={`${selectedJoint.name} effort`} type="number" min="0" step="any"
+              <label>最大{selectedJoint.type === 'prismatic' ? '推力 (N)' : '力矩 (N·m)'} <input aria-label={`${selectedJoint.name} effort`} type="number" min="0" step="any"
                 value={selectedJoint.effort ?? ''} onChange={event => updateJoint(activeJointIndex,
                   {effort: event.target.value ? Number(event.target.value) : null})} /></label>
-              <label>最大速度 <input aria-label={`${selectedJoint.name} velocity`} type="number" min="0" step="any"
+              <label>最大速度 ({selectedJoint.type === 'prismatic' ? 'm/s' : 'rad/s'}) <input aria-label={`${selectedJoint.name} velocity`} type="number" min="0" step="any"
                 value={selectedJoint.velocity ?? ''} onChange={event => updateJoint(activeJointIndex,
                   {velocity: event.target.value ? Number(event.target.value) : null})} /></label>
             </>}
@@ -756,7 +762,8 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
         initial={{x: 16, y: 16, width: 350, height: 500}} dockSide="right" dockOrder={0}
         className="cad-work-window cad-export-window"><section className="cad-flow-panel">
         <small className="cad-eyebrow">步骤 3 · 物理属性与导出</small><h2>验证并导出 URDF</h2>
-        <p>质量、质心和惯量由原始 CAD 实体与材料密度计算。请按实际材料填写密度；未知值不自动猜测。</p>
+        <p>质量、质心和惯量由原始 CAD 实体与材料密度计算。点击某个零件的密度框可在模型中将其标黑。未知密度请留空；0 表示保留外观和碰撞，但不计入质量及惯量。</p>
+        <details><summary>质心和惯量如何得到？</summary><p>按 CAD 封闭实体计算体积和体积质心；质量 = 体积 × 密度。每个 Link 的质心按零件质量加权，惯量先由实体形状计算，再按平行轴定理合并到 Link 质心。当前仅支持手动设置各零件密度，质心和惯量由几何自动计算。</p></details>
         <div className="cad-progress-line"><span>关节确认</span><strong>{confirmedCount}/{config.joints.length}</strong></div>
         {!allPartsAssigned && <p role="status">请先为每个零件创建 Link，或将不需要的零件拖入视口下方的简化忽略区。</p>}
         {allPartsAssigned && !allConfirmed && <div className="cad-export-blocker" role="status">
@@ -764,20 +771,27 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           {pendingJointIndex >= 0 && <button type="button" onClick={() => selectJoint(pendingJointIndex)}>
             继续确认：{config.joints[pendingJointIndex].name}</button>}
         </div>}
-        {missingDensityParts.length > 0 && <p role="status">还有 {missingDensityParts.length} 个零件需要填写正数材料密度：
+        {missingDensityParts.length > 0 && <p role="status">还有 {missingDensityParts.length} 个零件需要填写非负材料密度：
           {missingDensityParts.slice(0, 4).map(part => part.name).join('、')}{missingDensityParts.length > 4 ? ' 等' : ''}。</p>}
+        {zeroDensityParts.length > 0 && <p className="cad-zero-density-note" role="status">{zeroDensityParts.length} 个零件设为 0 密度；仍显示并保留碰撞，但不贡献质量或惯量。</p>}
+        {zeroMassLinks.length > 0 && <p role="alert">{zeroMassLinks.map(link => link.name).join('、')} 的所有零件均为 0 密度；每个 Link 至少需要一个正密度零件。</p>}
         {incompleteDriveJoints.length > 0 && <p role="status">还有 {incompleteDriveJoints.length} 个活动关节缺少正数最大力/力矩或最大速度：
           {incompleteDriveJoints.slice(0, 4).map(joint => joint.name).join('、')}{incompleteDriveJoints.length > 4 ? ' 等' : ''}。</p>}
-        <div className="cad-density-list">{draft.parts.filter(part => !ignoredPartSet.has(part.name)).map(part => <label key={part.name}>
+        <div className="cad-density-list">{draft.parts.filter(part => !ignoredPartSet.has(part.name)).map(part => <label key={part.name}
+          className={densities[part.name]?.trim() && Number(densities[part.name]) === 0 ? 'is-zero-density' : selectedParts.includes(part.name) ? 'is-selected' : ''}>
           <span>{part.name}</span><span>密度 kg/m³</span>
           <input type="number" min="0" step="any" aria-label={`${part.name} density`}
-            value={densities[part.name] || ''} onChange={event => setDensities(previous => ({...previous, [part.name]: event.target.value}))} />
+            value={densities[part.name] || ''} onFocus={() => {setSelectedPart(part.name); setSelectedParts([part.name]);}}
+            onClick={() => {setSelectedPart(part.name); setSelectedParts([part.name]);}}
+            onChange={event => setDensities(previous => ({...previous, [part.name]: event.target.value}))} />
+          {densities[part.name]?.trim() && Number(densities[part.name]) === 0 &&
+            <small className="cad-zero-density-warning">零质量贡献 · 请确认该 Link 仍有其它正密度零件</small>}
         </label>)}</div>
         <details><summary>转换配置</summary><p>可保存当前 Link、关节和材料设置，之后继续编辑同一 CAD 文件。</p>
           <button onClick={() => void saveConfig()}>保存配置 JSON</button>
           <button onClick={() => void loadConfig()}>载入配置 JSON</button></details>
         <button className="cad-primary" disabled={busy || !allPartsAssigned || !allConfirmed ||
-          missingDensityParts.length > 0 || incompleteDriveJoints.length > 0} onClick={() => void exportPackage()}>
+          missingDensityParts.length > 0 || zeroMassLinks.length > 0 || incompleteDriveJoints.length > 0} onClick={() => void exportPackage()}>
           导出 URDF / ROS ZIP 并检查</button>
         {exportReport && <div className="cad-export-result" role="status"><strong>导出完成</strong>
           <p>{exportReport.path}</p><p>MuJoCo 浮动基座质量：{exportReport.validation.mujoco_floating.mass_kg.toPrecision(8)} kg</p>
@@ -787,7 +801,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
             {exportReport.massProperties.map(link => <div key={link.name} className="cad-mass-row">
               <strong>{link.name}</strong><span>质量 {link.mass_kg.toPrecision(6)} kg</span>
               <span>质心 {join(link.center_of_mass_local_m)} m</span>
-              <span>惯量对角线 {join([link.inertia_com_kg_m2[0][0], link.inertia_com_kg_m2[1][1], link.inertia_com_kg_m2[2][2]])} kg·m²</span>
+              <span>惯量 (kg·m²)：ixx {link.inertia_com_kg_m2[0][0].toPrecision(6)} · ixy {link.inertia_com_kg_m2[0][1].toPrecision(6)} · ixz {link.inertia_com_kg_m2[0][2].toPrecision(6)} · iyy {link.inertia_com_kg_m2[1][1].toPrecision(6)} · iyz {link.inertia_com_kg_m2[1][2].toPrecision(6)} · izz {link.inertia_com_kg_m2[2][2].toPrecision(6)}</span>
             </div>)}
           </details>
         </div>}

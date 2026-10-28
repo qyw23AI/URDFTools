@@ -37,6 +37,16 @@ def _number(value: Any, label: str) -> float:
     return result
 
 
+def _density(value: Any, label: str) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ExportError(f'{label} must be a finite non-negative number') from exc
+    if not math.isfinite(result) or result < 0:
+        raise ExportError(f'{label} must be a finite non-negative number')
+    return result
+
+
 def _vec(values) -> str:
     return ' '.join(format(float(value), '.12g') for value in values)
 
@@ -94,7 +104,7 @@ def build_package_files(step: str | Path, config: Mapping[str, Any], densities_k
     included_names = names - ignored
     if set(densities_kg_m3) != included_names:
         raise ExportError('Explicit density assignment must cover every non-ignored CAD part exactly')
-    densities = {name: _number(densities_kg_m3[name], f'{name} density kg/m^3') for name in sorted(included_names)}
+    densities = {name: _density(densities_kg_m3[name], f'{name} density kg/m^3') for name in sorted(included_names)}
     for joint in config['joints']:
         if joint['type'] != 'fixed':
             _number(joint.get('effort'), f'{joint["name"]} effort')
@@ -116,17 +126,22 @@ def build_package_files(step: str | Path, config: Mapping[str, Any], densities_k
     part_summaries = []
     for link in config['links']:
         name = link['name']
+        if not any(densities[part_name] > 0 for part_name in link['parts']):
+            raise ExportError(f'{name}: at least one part must have positive density; a fully massless Link cannot be exported')
         link_el = ET.SubElement(robot, 'link', name=name)
         origin = origins[name]
         property_rows = []
         for part_name in link['parts']:
             part = parts[part_name]
-            props = calculate_solid_mass_properties(part.shape, densities[part_name], name=part_name, approximate=bool(part.approximate))
-            if props['status'] != 'known':
+            zero_density = densities[part_name] == 0
+            props = calculate_solid_mass_properties(part.shape, None if zero_density else densities[part_name],
+                name=part_name, approximate=bool(part.approximate))
+            if props['status'] != ('missing_density' if zero_density else 'known'):
                 raise ExportError(f'{part_name}: closed valid CAD solid required; {props["status"]}')
-            local_props = dict(props)
-            local_props['center_of_mass_m'] = (np.asarray(props['center_of_mass_m']) - origin).tolist()
-            property_rows.append(local_props)
+            if not zero_density:
+                local_props = dict(props)
+                local_props['center_of_mass_m'] = (np.asarray(props['center_of_mass_m']) - origin).tolist()
+                property_rows.append(local_props)
             vertices, faces = part.mesh()
             mesh_path = f'meshes/{part_name}.stl'
             if mesh_path in files:
@@ -147,7 +162,7 @@ def build_package_files(step: str | Path, config: Mapping[str, Any], densities_k
             ET.SubElement(collision, 'origin', xyz=_vec((low + high) / 2 - origin), rpy='0 0 0')
             ET.SubElement(ET.SubElement(collision, 'geometry'), 'box', size=_vec(dimensions))
             part_summaries.append({'name': part_name, 'link': name,
-                'density_kg_m3': densities[part_name], 'mass_kg': props['mass_kg'],
+                'density_kg_m3': densities[part_name], 'mass_kg': 0.0 if zero_density else props['mass_kg'],
                 'center_of_mass_world_m': props['center_of_mass_m'],
                 'visual_mesh': mesh_path, 'visual_mesh_sha256': hashlib.sha256(files[mesh_path]).hexdigest(),
                 'collision': 'axis_aligned_world_bbox_proxy'})
@@ -191,13 +206,15 @@ ament_package()
         'source_filename': draft['source_name'], 'configuration_sha256': hashlib.sha256(json.dumps(config, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest(),
         'source_length_unit': draft['source_length_unit'], 'units': 'SI',
         'ignored_parts': sorted(ignored),
+        'zero_density_parts': sorted(name for name, density in densities.items() if density == 0),
         'status': 'exported_pending_independent_validation',
         'license_status': 'user_must_supply_model_license_before_distribution',
         'collision_geometry': 'axis-aligned bounding-box proxies; not CAD-exact',
         'links': link_summaries, 'parts': part_summaries,
         'total_mass_kg': sum(item['mass_kg'] for item in link_summaries),
         'joint_count': len(config['joints']),
-        'warnings': ['Collision boxes can overestimate occupied volume.', 'STEP alone does not specify motor dynamics, friction or contact parameters.']}
+        'warnings': ['Collision boxes can overestimate occupied volume.', 'STEP alone does not specify motor dynamics, friction or contact parameters.'] +
+            (['Zero-density parts retain visual and collision geometry but contribute no mass or inertia.'] if any(density == 0 for density in densities.values()) else [])}
     files['metadata.json'] = json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2).encode() + b'\n'
     if any(len(data) > 64 * 1024 * 1024 for data in files.values()) or sum(map(len, files.values())) > 512 * 1024 * 1024:
         raise ExportError('Package exceeds importer size limits')

@@ -1391,6 +1391,7 @@ app.whenReady().then(() => {
           window.webContents.sendInputEvent({type:'mouseDown',x:densityPoint.x,y:densityPoint.y,button:'left',clickCount:1});
           window.webContents.sendInputEvent({type:'mouseUp',x:densityPoint.x,y:densityPoint.y,button:'left',clickCount:1});
           await waitForCad(`document.activeElement?.getAttribute('aria-label') === 'BasePart density'`);
+          await waitForCad(`document.querySelector('.cad-part-canvas')?.dataset.selectedParts === 'BasePart'`);
           const stage3BeforeSelect = await window.webContents.executeJavaScript(`document.querySelector('.cad-part-canvas').dataset.selectedParts`);
           await window.webContents.executeJavaScript(`(async () => {
             const host=document.querySelector('.cad-part-canvas'),canvas=host.querySelector('canvas');
@@ -1448,9 +1449,13 @@ app.whenReady().then(() => {
               })()`);
             };
             await window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('导出 URDF / ROS ZIP 并检查'))?.click()`);
-            await waitForCad(`[...document.querySelectorAll('[role="status"]')].some(x => x.textContent.includes('需要填写正数材料密度')) &&
+            await waitForCad(`[...document.querySelectorAll('[role="status"]')].some(x => x.textContent.includes('需要填写非负材料密度')) &&
               [...document.querySelectorAll('button')].find(b => b.textContent.includes('导出 URDF / ROS ZIP 并检查'))?.disabled`);
             await setNumber('BasePart density', 2700);
+            await setNumber('OffsetPart density', 0);
+            await waitForCad(`document.querySelector('label.is-zero-density input[aria-label="OffsetPart density"]') !== null &&
+              [...document.querySelectorAll('[role="alert"]')].some(x => x.textContent.includes('至少需要一个正密度零件')) &&
+              [...document.querySelectorAll('button')].find(b => b.textContent.includes('导出 URDF / ROS ZIP 并检查'))?.disabled`);
             await setNumber('OffsetPart density', 2700);
             await window.webContents.executeJavaScript(`[...document.querySelectorAll('.cad-flow button')].find(b => b.textContent.includes('配置 Link / Joint'))?.click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="编辑关节 OffsetPart_joint"]')?.click()`);
