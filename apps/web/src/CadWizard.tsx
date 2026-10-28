@@ -4,6 +4,8 @@ import { CadPartCanvas } from './CadPartCanvas';
 import { FloatingPanel, PanelDockProvider } from './FloatingPanel';
 import { findJointCandidates, inferJoint, type JointAxisCandidate } from './cadJointInference';
 import { partOwners, reassignLinkParts } from './cadLinkReassignment';
+import { availableCadParents, replaceCadParent } from './cadLinkTree';
+import { CAD_LINK_PRESETS } from './cadLinkPresets';
 
 type Part = { name: string; center_m: number[]; bounds_min_m: number[]; bounds_max_m: number[];
   axis_hints: {axis: number[]; point_m: number[]; radius_m: number; evidence: string}[] };
@@ -20,6 +22,7 @@ export type Discovery = { draft: Draft; configuration: Configuration;
 export type CadDraftSnapshot = { schema_version: 1; source_sha256: string; config: Configuration;
   groupNames: Record<string, string>; parentNames: Record<string, string>;
   selectedParts: string[]; hiddenParts: string[]; newLinkName: string; newLinkParent: string;
+  namePreset?: string;
   step: 'import' | 'links' | 'joints' | 'export'; panels: {link: boolean; joint: boolean; motion: boolean};
   groupingApplied: boolean; activeJointIndex: number; densities: Record<string, string> };
 
@@ -56,6 +59,9 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const [hiddenParts, setHiddenParts] = useState<string[]>([]);
   const [newLinkName, setNewLinkName] = useState(initialDiscovery ? '' : 'base_link');
   const [newLinkParent, setNewLinkParent] = useState('base_link');
+  const [namePreset, setNamePreset] = useState('quadruped8');
+  const [draggingLink, setDraggingLink] = useState<string | null>(null);
+  const [dropParent, setDropParent] = useState<string | null>(null);
   const [parentNames, setParentNames] = useState<Record<string, string>>(
     Object.fromEntries((initialDiscovery?.configuration.joints || []).map(joint =>
       [joint.child, joint.parent === initialDiscovery?.configuration.root ? 'base_link' : joint.parent])));
@@ -83,6 +89,8 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const [draftSavedAt, setDraftSavedAt] = useState('');
   const ignoredParts = config?.ignored_parts ?? EMPTY_IGNORED_PARTS;
   const ignoredPartSet = useMemo(() => new Set(ignoredParts), [ignoredParts]);
+  const validDropParents = useMemo(() => new Set(draggingLink && config ?
+    availableCadParents(config.links, config.joints, draggingLink) : []), [draggingLink, config]);
   const canvasParts = useMemo(() => draft?.parts.filter(part => !ignoredPartSet.has(part.name)).map(part => {
     const mesh = meshParts?.find(item => item.name === part.name);
     return {...part, mesh_url: mesh?.url, color_rgb: mesh?.color};
@@ -109,6 +117,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           setSelectedParts(ui.selectedParts.filter(part => validParts.has(part)));
           setHiddenParts(ui.hiddenParts.filter(part => validParts.has(part)));
           setNewLinkName(ui.newLinkName); setNewLinkParent(ui.newLinkParent);
+          if (CAD_LINK_PRESETS.some(preset => preset.id === ui.namePreset)) setNamePreset(ui.namePreset!);
           setStep(ui.step); setPanels(ui.panels); setGroupingApplied(ui.groupingApplied);
           setActiveJointIndex(Math.max(0, Math.min(ui.activeJointIndex, ui.config.joints.length - 1)));
           setDensities(ui.densities);
@@ -124,7 +133,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   useEffect(() => {
     if (!draftHydrated || modeling || !draft || !config || !window.urdftools) return;
     const ui: CadDraftSnapshot = { schema_version: 1, source_sha256: draft.source_sha256, config,
-      groupNames, parentNames, selectedParts, hiddenParts, newLinkName, newLinkParent,
+      groupNames, parentNames, selectedParts, hiddenParts, newLinkName, newLinkParent, namePreset,
       step, panels, groupingApplied, activeJointIndex, densities };
     setDraftSaveState('saving');
     let active = true;
@@ -133,12 +142,13 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     }).catch(() => { if (active) setDraftSaveState('error'); });
     return () => { active = false; };
   }, [draftHydrated, modeling, draft, config, groupNames, parentNames, selectedParts, hiddenParts,
-    newLinkName, newLinkParent, step, panels, groupingApplied, activeJointIndex, densities]);
+    newLinkName, newLinkParent, namePreset, step, panels, groupingApplied, activeJointIndex, densities]);
 
   function applyDiscovery(result: Discovery) {
     setDraft(result.draft); setMeshParts(result.meshParts); setConfig(result.configuration); setExchangeReport(result.exchangeReport); setPreview(null); setDensities({}); setExportReport(null);
     setSelectedPart(null); setStep('links'); setActiveJointIndex(0);
-    setSelectedParts([]); setHiddenParts([]); setNewLinkName('base_link'); setNewLinkParent('base_link'); setParentNames({}); setGroupNames({});
+    setSelectedParts([]); setHiddenParts([]); setNewLinkName('base_link'); setNewLinkParent('base_link'); setNamePreset('quadruped8');
+    setDraggingLink(null); setDropParent(null); setParentNames({}); setGroupNames({});
     setIgnoreDropActive(false);
     setPanels({link: true, joint: false, motion: true}); setJointValues({}); setGroupingApplied(false);
     setLinkDialogOpen(false); setReassignmentTarget(null); setRemoveFromOtherLinks(false);
@@ -398,6 +408,8 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
   const confirmedCount = config?.joints.filter(joint => joint.confirmed).length || 0;
   const allConfirmed = !!config && confirmedCount === config.joints.length;
   const assignedLinks = [...new Set(Object.values(groupNames))];
+  const selectedPreset = CAD_LINK_PRESETS.find(preset => preset.id === namePreset) || CAD_LINK_PRESETS[0];
+  const usedLinkNames = new Set(config?.links.map(link => link.name) || []);
   const reassignmentOwners = config ? partOwners(config) : {};
   const reassignmentTargetLink = config?.links.find(link => link.name === reassignmentTarget);
   const reassignmentParts = selectedParts;
@@ -429,6 +441,30 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     setPreview(null); setJointValues({});
     if (name === 'base_link') setNewLinkName('base_link');
   }
+  function reparentLink(child: string, parent: string) {
+    if (!config || !draft) return;
+    try {
+      const parentLink = config.links.find(link => link.name === parent);
+      const childLink = config.links.find(link => link.name === child);
+      if (!parentLink || !childLink) throw new Error('目标 Link 已变化，请重新选择');
+      const partByName = (name: string) => draft.parts.find(part => part.name === name);
+      const parentParts = parentLink.parts.map(partByName).filter((part): part is Part => !!part);
+      const childParts = childLink.parts.map(partByName).filter((part): part is Part => !!part);
+      const inferred = inferJoint(parentParts, childParts);
+      const result = replaceCadParent(config.links, config.joints, child, parent, name => ({
+        name, parent, child, type: 'fixed' as const, axis: inferred.axis,
+        origin_m: inferred.origin_m, limits: null, confirmed: false, candidate_evidence: inferred.evidence
+      }));
+      setConfig({...config, joints: result.joints});
+      setParentNames(previous => ({...previous, [child]: parent}));
+      setActiveJointIndex(result.newJointIndex);
+      setStep('joints'); setPanels(previous => ({...previous, link: true, joint: true}));
+      setHiddenParts(previous => previous.filter(part => !parentLink.parts.includes(part) && !childLink.parts.includes(part)));
+      setAxisPickPoints(null); setShowAxisCandidates(false);
+      setPreview(null); setExportReport(null); setJointValues({});
+      setError(`已将 ${child} 移到 ${parent} 下方；旧 Joint 已删除，新 Joint ${result.joints[result.newJointIndex].name} 请重新设置并确认`);
+    } catch (cause) { setError(String(cause instanceof Error ? cause.message : cause)); }
+  }
   function renameField(kind: 'link' | 'joint', name: string) {
     setRenaming({kind, name}); setRenameDraft(name);
   }
@@ -438,14 +474,28 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
     const hidden = link.parts.every(part => hiddenParts.includes(part));
     const children = config?.joints.filter(joint => joint.parent === name) || [];
     return <div className="cad-tree-branch" key={name} style={{marginLeft: Math.min(depth * 14, 56)}}>
-      <div className="cad-tree-line">
+      <div className={`cad-tree-line${dropParent === name ? ' is-link-drop-target' : ''}${draggingLink === name ? ' is-link-dragging' : ''}`}
+        onDragOver={event => { if (!draggingLink || !validDropParents.has(name) ||
+          config?.joints.some(joint => joint.child === draggingLink && joint.parent === name)) return;
+          event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; setDropParent(name); }}
+        onDragLeave={event => { const rect = event.currentTarget.getBoundingClientRect();
+          if (event.clientX <= rect.left || event.clientX >= rect.right || event.clientY <= rect.top || event.clientY >= rect.bottom)
+            setDropParent(previous => previous === name ? null : previous); }}
+        onDrop={event => { const child = event.dataTransfer.getData('application/x-urdftools-cad-link') || draggingLink;
+          if (!child || !validDropParents.has(name)) return;
+          event.preventDefault(); event.stopPropagation(); setDraggingLink(null); setDropParent(null); reparentLink(child, name); }}>
         {renaming?.kind === 'link' && renaming.name === name ?
           <input aria-label={`重命名 Link ${name}`} autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)}
             onBlur={renameItem} onKeyDown={event => { if (event.key === 'Enter') renameItem(); if (event.key === 'Escape') setRenaming(null); }} /> :
-          <button type="button" className="cad-tree-label" onClick={() => {
+          <button type="button" className="cad-tree-label" draggable={name !== 'base_link'}
+            onDragStart={event => { if (name === 'base_link') return;
+              event.dataTransfer.setData('application/x-urdftools-cad-link', name);
+              event.dataTransfer.effectAllowed = 'move'; setDraggingLink(name); }}
+            onDragEnd={() => { setDraggingLink(null); setDropParent(null); }} onClick={() => {
             if (!selectedParts.length) { setError('请先选择零件，再点击目标 Link 名称'); return; }
             setError(''); setRemoveFromOtherLinks(false); setReassignmentTarget(name);
-          }} onDoubleClick={() => renameField('link', name)} title="选中零件后点击加入此 Link；双击重命名">
+          }} onDoubleClick={() => renameField('link', name)}
+            title={name === 'base_link' ? '选中零件后点击修改此 Link 的构成' : '拖动到另一个 Link 改父级；选中零件后点击修改构成'}>
             ▣ {name} <small>{link.parts.length} 件</small></button>}
         <button type="button" aria-label={`重命名 Link ${name}`} title="重命名 Link" disabled={name === 'base_link'}
           onClick={() => renameField('link', name)}>✎</button>
@@ -505,6 +555,18 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           <button type="button" onClick={() => setLinkDialogOpen(false)}>关闭</button></header>
         <label>LINK 名称<input aria-label="新 Link 名称" autoFocus value={newLinkName}
           readOnly={!assignedLinks.includes('base_link')} onChange={event => setNewLinkName(event.target.value)} /></label>
+        {assignedLinks.includes('base_link') && <section className="cad-link-preset" aria-label="快捷 Link 名称">
+          <label>快捷名称组<select aria-label="机器人 Link 名称组" value={namePreset}
+            onChange={event => setNamePreset(event.target.value)}>
+            {CAD_LINK_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+          </select></label>
+          <p>{selectedPreset.source} · 可选 {selectedPreset.names.filter(name => !usedLinkNames.has(name)).length}/{selectedPreset.names.length}；点击名称填入上方，也可自行修改。</p>
+          <div className="cad-link-preset-names" role="group" aria-label={`${selectedPreset.label} 的 Link 名称`}>
+            {selectedPreset.names.map(name => <button key={name} type="button" disabled={usedLinkNames.has(name)}
+              className={newLinkName === name ? 'is-chosen' : ''} aria-pressed={newLinkName === name}
+              onClick={() => setNewLinkName(name)} title={usedLinkNames.has(name) ? '已创建' : `填入 ${name}`}>{name}</button>)}
+          </div>
+        </section>}
         {assignedLinks.includes('base_link') && <label>父 LINK
           <select aria-label="新 Link 父 Link" value={assignedLinks.includes(newLinkParent) ? newLinkParent : 'base_link'}
             onChange={event => setNewLinkParent(event.target.value)}>
@@ -577,6 +639,7 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
               <button type="button" aria-label={`忽略零件 ${part}`} onClick={() => ignorePart(part)}>忽略</button>
             </span>) : <span>请在模型或零件列表中选择；可拖动已选零件到视口下方</span>}</div></div>
         <div className="cad-link-list cad-structure-tree"><strong>Link → Joint → 子 Link</strong>
+          <p>拖动子 Link 名称到目标 Link，即可改父级并新建待确认 Joint。</p>
           {assignedLinks.includes('base_link') ? renderLinkTree('base_link') : <p>先选择基座零件，再创建 base_link。</p>}
         </div>
         <details className="cad-unassigned-list"><summary>未分组零件（{unassignedParts.length}）</summary>
@@ -598,15 +661,9 @@ export function CadWizard({ initialDiscovery, modeling = false, onConfigurationC
           <label>Joint 名称 <input aria-label="Joint 名称" value={selectedJoint.name}
             onChange={event => updateJoint(activeJointIndex, {name: event.target.value})} /></label>
           <label>父 Link <select aria-label={`${selectedJoint.name} parent`} value={selectedJoint.parent}
-            onChange={event => { const parent = event.target.value;
-              setParentNames(previous => ({...previous, [selectedJoint.child]: parent}));
-              const byName = (name: string) => draft.parts.find(part => part.name === name);
-              const parentParts = (config.links.find(link => link.name === parent)?.parts || []).map(byName).filter((part): part is Part => !!part);
-              const childParts = (childLink?.parts || []).map(byName).filter((part): part is Part => !!part);
-              const inferred = inferJoint(parentParts, childParts);
-              updateJoint(activeJointIndex, {parent, axis: inferred.axis, origin_m: inferred.origin_m,
-                candidate_evidence: inferred.evidence}); }}>
-            {config.links.slice(0, config.links.findIndex(link => link.name === selectedJoint.child)).map(link => <option key={link.name}>{link.name}</option>)}
+            onChange={event => reparentLink(selectedJoint.child, event.target.value)}>
+            {availableCadParents(config.links, config.joints, selectedJoint.child).map(name =>
+              <option key={name}>{name}</option>)}
           </select></label>
           <label>子 Link <input aria-label={`${selectedJoint.name} child`} value={selectedJoint.child} readOnly /></label>
           <label>关节类型 <select aria-label={`${selectedJoint.name} type`} value={selectedJoint.type}
