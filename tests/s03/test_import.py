@@ -144,12 +144,52 @@ class ImportTests(unittest.TestCase):
             with self.assertRaises(ValueError): self.service.select(operation, model)
 
     def test_single_urdf_explicit_scope(self):
-        r = self.good(F/'中文机器人/示例包/urdf/01好模型.urdf')
+        # When selecting urdf/*.urdf with adjacent meshes/, it imports the robot directory
+        r_pkg = self.good(F/'中文机器人/示例包/urdf/01好模型.urdf')
+        self.assertEqual(len(r_pkg['assets']), 4)
+        self.assertEqual(r_pkg['status'], 'ready')
+
+        # A truly isolated URDF file without adjacent meshes is scoped to itself
+        isolated = self.root/'isolated.urdf'
+        isolated.write_text((F/'中文机器人/示例包/urdf/01好模型.urdf').read_text())
+        r = self.good(isolated)
         self.assertEqual(len(r['assets']), 1)
         self.assertEqual(r['status'], 'failed')
+
         source = self.root/'primitive.urdf'
         source.write_text('<robot name="primitive"><link name="base"/></robot>')
         self.assertEqual(self.good(source)['status'], 'ready')
+
+    def test_solidworks_chinese_package_case_insensitive_mesh(self):
+        pkg = self.root / '马啦个巴巴1.SLDASM'
+        pkg.mkdir()
+        (pkg / 'package.xml').write_text('<package><name>马啦个巴巴1.SLDASM</name></package>')
+        (pkg / 'Meshes').mkdir()  # Windows case difference: Meshes vs meshes
+        (pkg / 'Meshes/FL_hip.stl').write_bytes(
+            b'solid s\n  facet normal 0 0 0\n    outer loop\n      vertex 0 0 0\n      vertex 1 0 0\n      vertex 0 1 0\n    endloop\n  endfacet\nendsolid s\n'
+        )  # .stl vs .STL
+        (pkg / 'urdf').mkdir()
+        urdf_file = pkg / 'urdf/马啦个巴巴1.SLDASM.urdf'
+        urdf_file.write_text('''
+<robot name="马啦个巴巴1.SLDASM">
+  <link name="FL_hip_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://马啦个巴巴1.SLDASM/meshes/FL_hip.STL"/>
+      </geometry>
+    </visual>
+  </link>
+</robot>''')
+        # Test folder import
+        res_folder = self.good(pkg)
+        self.assertEqual(res_folder['status'], 'ready')
+        self.assertEqual(res_folder['models'][0]['resources'][0]['path'], 'Meshes/FL_hip.stl')
+        self.assertEqual(res_folder['models'][0]['resources'][0]['inspection']['format'], 'stl')
+
+        # Test single URDF file selection
+        res_file = self.good(urdf_file)
+        self.assertEqual(res_file['status'], 'ready')
+        self.assertEqual(res_file['models'][0]['resources'][0]['path'], 'Meshes/FL_hip.stl')
 
     def test_snapshot_survives_source_changes_and_reimport_is_new(self):
         source = self.root/'snapshot.urdf'

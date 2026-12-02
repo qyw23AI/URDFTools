@@ -46,6 +46,53 @@ def safe_name(name):
     return PurePosixPath(*parts).as_posix()
 
 
+def resolve_case_insensitive(base_dir, relative_path):
+    """Safely resolve a relative path inside base_dir with case-insensitive fallback."""
+    try:
+        safe_rel = safe_name(relative_path)
+    except ImportFailure:
+        return None
+    base_resolved = base_dir.resolve()
+    direct = (base_dir / safe_rel).resolve()
+    if direct.is_file() and direct.is_relative_to(base_resolved):
+        return direct
+    # Case-insensitive resolution along the path components
+    current = base_resolved
+    parts = PurePosixPath(safe_rel).parts
+    for part in parts:
+        exact = current / part
+        if exact.exists():
+            current = exact
+            continue
+        part_lower = part.lower()
+        match = None
+        try:
+            for child in current.iterdir():
+                if child.name.lower() == part_lower:
+                    match = child
+                    break
+        except (OSError, PermissionError):
+            return None
+        if match is None:
+            return None
+        current = match
+    resolved = current.resolve()
+    if resolved.is_file() and resolved.is_relative_to(base_resolved):
+        return resolved
+    return None
+
+
+def has_subfolder(parent, folder_name):
+    """Check if parent directory contains a subdirectory with folder_name (case-insensitive)."""
+    if not parent.is_dir():
+        return False
+    target = folder_name.lower()
+    try:
+        return any(p.is_dir() and p.name.lower() == target for p in parent.iterdir())
+    except (OSError, PermissionError):
+        return False
+
+
 def mesh_check(path, limit):
     kind = path.suffix.lower()
     data = path.read_bytes()
@@ -95,7 +142,11 @@ def mesh_check(path, limit):
                     raise ValueError('DAE texture must use a local relative path')
                 texture = (path.parent / name).resolve()
                 if not texture.is_file():
-                    raise ValueError('DAE texture missing: ' + name)
+                    tex_fallback = resolve_case_insensitive(path.parent, name)
+                    if tex_fallback is not None:
+                        texture = tex_fallback
+                    else:
+                        raise ValueError('DAE texture missing: ' + name)
                 textures.append(name)
         return {'format': 'dae', 'validation': 'geometry and local textures present', 'textures': textures}
     raise ValueError('Unsupported mesh format: ' + kind)
@@ -191,10 +242,12 @@ class ImportService:
         if source.is_file() and source.suffix.lower() == '.urdf':
             # Common ROS layout: robot/urdf/model.urdf + robot/meshes/*.
             # Importing only the XML loses DAE textures and the sibling meshes.
-            if source.parent.name.lower() == 'urdf' and (source.parent.parent / 'meshes').is_dir():
-                copy_source = source.parent.parent
-            elif (source.parent / 'meshes').is_dir():
-                copy_source = source.parent
+            parent = source.parent
+            grandparent = parent.parent
+            if parent.name.lower() == 'urdf' and (has_subfolder(grandparent, 'meshes') or (grandparent / 'package.xml').is_file()):
+                copy_source = grandparent
+            elif has_subfolder(parent, 'meshes') or (parent / 'package.xml').is_file():
+                copy_source = parent
         operation = str(uuid4())
         report = dict(operation_id=operation, status='failed', source_name=source.name,
                       models=[], findings=[], assets=[], package_map={}, selected_model=None)
@@ -212,7 +265,8 @@ class ImportService:
                 for manifest in sorted(bundle.rglob('package.xml')):
                     try:
                         name = xml(manifest, self.limits.xml_bytes).findtext('name')
-                        if not name or not re.fullmatch(r'[A-Za-z0-9_-]+', name):
+                        name = name.strip() if name else ''
+                        if not name or any(c in name for c in '/\\\x00\r\n\t') or name in ('.', '..'):
                             raise ValueError('Invalid package name')
                         packages.setdefault(name, []).append(manifest.parent)
                     except (ValueError, ET.ParseError) as exc:
@@ -238,10 +292,22 @@ class ImportService:
                             safe_relative = safe_name(relative)
                         except ImportFailure:
                             continue
+
+                        pkg_lower = package.lower()
+                        name_matches = [d for d in (bundle, *bundle.rglob('*')) if d.is_dir() and d.name.lower() == pkg_lower]
+                        if len(name_matches) == 1:
+                            packages[package] = name_matches
+                            continue
+
                         candidates = [directory for directory in (bundle, *bundle.rglob('*'))
-                                      if directory.is_dir() and (directory / safe_relative).is_file()]
+                                      if directory.is_dir() and resolve_case_insensitive(directory, safe_relative) is not None]
                         if len(candidates) == 1:
                             packages[package] = candidates
+                            continue
+
+                        if package not in packages and has_subfolder(bundle, 'meshes'):
+                            if resolve_case_insensitive(bundle, safe_relative) is not None:
+                                packages[package] = [bundle]
                 report['package_map'] = {name: [p.relative_to(bundle).as_posix() for p in paths] for name, paths in packages.items()}
                 for model in sorted(bundle.rglob('*')):
                     if model.suffix.lower() == '.urdf' and model.is_file():
@@ -290,16 +356,23 @@ class ImportService:
                         package, sep, relative = uri[10:].partition('/')
                         if not sep or len(packages.get(package, [])) != 1:
                             raise ImportFailure('package_unresolved', location, 'Package missing or ambiguous: ' + package)
-                        candidate = packages[package][0] / safe_name(relative)
+                        base_dir = packages[package][0]
+                        candidate = base_dir / safe_name(relative)
                     else:
                         if '://' in uri or Path(uri).is_absolute() or '\\' in uri or ':' in uri or not uri:
                             raise ImportFailure('resource_path', location, 'Only local relative or package:// resources accepted')
-                        candidate = path.parent / uri
+                        base_dir = path.parent
+                        candidate = base_dir / uri
                     resolved = candidate.resolve()
                     if not resolved.is_relative_to(bundle.resolve()):
                         raise ImportFailure('resource_escape', location, 'Resource escapes imported bundle')
                     if not resolved.is_file():
-                        raise ImportFailure('missing_resource', location, 'Resource not found: ' + uri)
+                        rel_str = safe_name(relative) if uri.startswith('package://') else uri
+                        fallback = resolve_case_insensitive(base_dir, rel_str)
+                        if fallback is not None:
+                            resolved = fallback
+                        else:
+                            raise ImportFailure('missing_resource', location, 'Resource not found: ' + uri)
                     resource['path'] = resolved.relative_to(bundle).as_posix()
                     if node.tag == 'mesh':
                         # DAE geometry files can be much larger than an URDF or package XML.
